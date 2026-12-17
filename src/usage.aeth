@@ -1,0 +1,71 @@
+// Token counts are optional. Absence and an explicitly returned zero differ.
+// Rate windows describe the original POST, never the cost of a background GET.
+use json::{JsonValue, json_get, json_u64, json_kind, JSON_OBJECT};
+use result::Result;
+use wire::{Writer, raw, uint, quote, lit};
+
+pub struct Count { known: bool, value: u64 }
+pub struct Counters {
+    input: Count, output: Count, total: Count, cached: Count, thinking: Count,
+    remaining_tokens: Count, limit_tokens: Count,
+    remaining_requests: Count, limit_requests: Count,
+    remaining_project: Count, limit_project: Count
+}
+
+fn read_count(v: *JsonValue, key: *u8) -> Count {
+    match json_u64(json_get(v, key)) {
+        Result::Ok(n) => {
+            if n <= 9007199254740991 { return Count { known: true, value: n }; }
+        },
+        Result::Err(_) => {},
+    }
+    Count { known: false, value: 0 }
+}
+fn put(w: *Writer, name: *u8, n: Count) {
+    if n.known {
+        raw(w, ","); quote(w, lit(name)); raw(w, ":"); uint(w, n.value);
+    }
+}
+fn sum(u: *Counters) {
+    if !u.total.known && u.input.known && u.output.known &&
+       u.input.value <= 9007199254740991 - u.output.value {
+        u.total = Count { known: true, value: u.input.value + u.output.value };
+    }
+}
+pub fn read_usage(u: *Counters, usage: *JsonValue) {
+    if json_kind(usage) != JSON_OBJECT { return; }
+    u.input = read_count(usage, "input_tokens");
+    u.output = read_count(usage, "output_tokens");
+    u.total = read_count(usage, "total_tokens");
+    u.cached = read_count(json_get(usage, "input_tokens_details"), "cached_tokens");
+    u.thinking = read_count(json_get(usage, "output_tokens_details"), "reasoning_tokens");
+    sum(u);
+}
+pub fn read_limits(u: *Counters, v: *JsonValue) {
+    u.remaining_tokens = read_count(v, "remainingTokens");
+    u.limit_tokens = read_count(v, "limitTokens");
+    u.remaining_requests = read_count(v, "remainingRequests");
+    u.limit_requests = read_count(v, "limitRequests");
+    u.remaining_project = read_count(v, "remainingProject");
+    u.limit_project = read_count(v, "limitProject");
+}
+pub fn restore_usage(u: *Counters, v: *JsonValue) {
+    u.input = read_count(v, "input");
+    u.output = read_count(v, "output");
+    u.total = read_count(v, "total");
+    u.cached = read_count(v, "cached");
+    u.thinking = read_count(v, "thinking");
+    // The 1.1 client wrote a zero pair for a response with no usage field.
+    if !u.total.known && u.input.known && u.output.known && u.input.value == 0 && u.output.value == 0 {
+        u.input.known = false; u.output.known = false;
+    }
+    sum(u);
+    read_limits(u, v);
+}
+pub fn write_usage(w: *Writer, u: *Counters) {
+    put(w, "input", u.input); put(w, "output", u.output);
+    put(w, "total", u.total); put(w, "cached", u.cached); put(w, "thinking", u.thinking);
+    put(w, "remainingTokens", u.remaining_tokens); put(w, "limitTokens", u.limit_tokens);
+    put(w, "remainingRequests", u.remaining_requests); put(w, "limitRequests", u.limit_requests);
+    put(w, "remainingProject", u.remaining_project); put(w, "limitProject", u.limit_project);
+}

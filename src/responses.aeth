@@ -1,0 +1,197 @@
+// Responses API over server-sent events. Network chunks can split CRLF, an
+// event, a JSON escape, or a multi-byte character. Decode only complete frames.
+use vec::{Vec, vec_new, vec_free, vec_push};
+use bytes::{Bytes, bytes_equal};
+use astra::{valid_job, PERSISTENT};
+use usage::{Counters, read_usage};
+use json::{JsonInput, JsonValue, json_get, json_kind, json_free, json_decode_bytes, JSON_ARRAY, JSON_OBJECT, JSON_MAX_BYTES};
+use wire::{lit, eq, field, number, view, append, assign};
+use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION};
+
+pub struct Stream {
+    line: Vec<u8>, frame: Vec<u8>, cr: bool, first: bool, commentary: bool
+}
+pub fn stream_new() -> Stream {
+    Stream { line: vec_new(), frame: vec_new(), cr: false, first: true, commentary: false }
+}
+pub fn stream_reset(s: *Stream) {
+    vec_free(&mut s.line as *Vec<u8>);
+    vec_free(&mut s.frame as *Vec<u8>);
+    *s = stream_new();
+}
+
+// Never echo an upstream authentication error: its message may contain key material.
+fn failure(http: i32, error: *JsonValue) -> i32 {
+    let code: Bytes = field(error, "code");
+    let kind: Bytes = field(error, "type");
+    if http == 401 || eq(code, "invalid_api_key") { return NO_KEY; }
+    if eq(code, "insufficient_quota") || eq(kind, "insufficient_quota") ||
+       eq(code, "billing_hard_limit_reached") || eq(code, "billing_not_active") { return QUOTA; }
+    if eq(code, "context_length_exceeded") { return CONTEXT; }
+    if http == 404 || eq(code, "model_not_found") || eq(code, "unsupported_model") { return NO_MODEL; }
+    if http == 403 { return PERMISSION; }
+    if http == 413 { return TOO_LARGE; }
+    if http == 429 || eq(code, "rate_limit_exceeded") { return RATE; }
+    if http >= 500 || eq(code, "server_error") { return UNAVAILABLE; }
+    REJECTED
+}
+pub fn http_error(http: i32, data: *u8, n: u64) -> i32 {
+    let d: JsonInput = json_decode_bytes(data, n);
+    if d.code != 0 { return failure(http, 0 as *JsonValue); }
+    let status: i32 = failure(http, json_get(d.doc.root, "error"));
+    json_free(d.doc);
+    status
+}
+
+fn add_text(buf: *Vec<u8>, b: Bytes) -> i32 {
+    if buf.len + b.len > 4194304 { return TOO_LARGE; }
+    if !append(buf, b) { return MEMORY; }
+    PENDING
+}
+// Prefer the authoritative completed output to provisional deltas. Discard
+// reasoning items and commentary. Preserve final_answer when replaying.
+fn final_text(buf: *Vec<u8>, t: *Turn, response: *JsonValue) -> i32 {
+    let output: *JsonValue = json_get(response, "output");
+    if json_kind(output) != JSON_ARRAY { return PENDING; }
+    let mut item: *JsonValue = output.first;
+    while item != 0 as *JsonValue {
+        let phase: Bytes = field(item, "phase");
+        let content: *JsonValue = json_get(item, "content");
+        if eq(field(item, "type"), "message") && !eq(phase, "commentary") && json_kind(content) == JSON_ARRAY {
+            if eq(phase, "final_answer") { t.phased = true; }
+            let mut part: *JsonValue = content.first;
+            while part != 0 as *JsonValue {
+                let kind: Bytes = field(part, "type");
+                let mut chunk: Bytes = lit("");
+                if eq(kind, "output_text") { chunk = field(part, "text"); }
+                else if eq(kind, "refusal") { chunk = field(part, "refusal"); }
+                if chunk.len > 0 {
+                    if buf.len > 0 && !append(buf, lit("\n\n")) { return MEMORY; }
+                    let r: i32 = add_text(buf, chunk);
+                    if r != PENDING { return r; }
+                }
+                part = part.next;
+            }
+        }
+        item = item.next;
+    }
+    PENDING
+}
+fn finish_response(t: *Turn, response: *JsonValue, expected: Bytes) -> i32 {
+    let status: Bytes = field(response, "status");
+    if t.effort == PERSISTENT {
+        let id: Bytes = field(response, "id");
+        if t.job.len > 0 && !bytes_equal(id, view(&mut t.job as *Vec<u8>)) { return BAD_DATA; }
+        if eq(status, "queued") || eq(status, "in_progress") {
+            if !valid_job(id) { return BAD_DATA; }
+            if t.job.len == 0 && !assign(&mut t.job as *Vec<u8>, id) { return MEMORY; }
+            return PENDING;
+        }
+    }
+    read_usage(&mut t.meter as *Counters, json_get(response, "usage"));
+    if eq(status,"cancelled") || eq(status,"canceled") { return STOPPED; }
+    let error: *JsonValue = json_get(response, "error");
+    if eq(expected, "response.failed") || eq(status, "failed") || json_kind(error) == JSON_OBJECT {
+        return failure(0, error);
+    }
+    let mut out: Vec<u8> = vec_new();
+    let r: i32 = final_text(&mut out as *Vec<u8>, t, response);
+    if r != PENDING { vec_free(&mut out as *Vec<u8>); return r; }
+    if out.len > 0 {
+        vec_free(&mut t.answer as *Vec<u8>);
+        t.answer = out;
+    } else { vec_free(&mut out as *Vec<u8>); }
+    if eq(expected, "response.incomplete") || eq(status, "incomplete") {
+        if eq(field(json_get(response, "incomplete_details"), "reason"), "content_filter") { return BLOCKED; }
+        return TRUNCATED;
+    }
+    if !eq(expected, "response.completed") && !eq(status, "completed") { return BAD_DATA; }
+    if t.answer.len == 0 { return NO_TEXT; }
+    COMPLETE
+}
+fn event(s: *Stream, t: *Turn, v: *JsonValue) -> i32 {
+    let kind: Bytes = field(v, "type");
+    if eq(kind, "response.output_item.added") {
+        let item: *JsonValue = json_get(v, "item");
+        let phase: Bytes = field(item, "phase");
+        s.commentary = eq(phase, "commentary");
+        if eq(phase, "final_answer") { t.phased = true; }
+    } else if eq(kind, "response.output_text.delta") || eq(kind, "response.refusal.delta") {
+        if !s.commentary { return add_text(&mut t.answer as *Vec<u8>, field(v, "delta")); }
+    } else if eq(kind, "response.output_text.done") && !s.commentary && t.answer.len == 0 {
+        return add_text(&mut t.answer as *Vec<u8>, field(v, "text"));
+    } else if eq(kind, "response.completed") || eq(kind, "response.incomplete") || eq(kind, "response.failed") {
+        return finish_response(t, json_get(v, "response"), kind);
+    } else if eq(kind, "error") {
+        let err: *JsonValue = json_get(v, "error");
+        if json_kind(err) == JSON_OBJECT { return failure(0, err); }
+        return failure(0, v);
+    }
+    PENDING
+}
+pub fn json_response(t: *Turn, data: *u8, n: u64) -> i32 {
+    let d: JsonInput = json_decode_bytes(data, n);
+    if d.code != 0 { return BAD_DATA; }
+    let r: i32 = finish_response(t, d.doc.root, lit(""));
+    json_free(d.doc);
+    r
+}
+fn dispatch_frame(s: *Stream, t: *Turn) -> i32 {
+    let b: Bytes = view(&mut s.frame as *Vec<u8>);
+    s.frame.len = 0;
+    if b.len == 0 { return PENDING; }
+    if eq(b, "[DONE]") { return BROKEN; }
+    let d: JsonInput = json_decode_bytes(b.data, b.len);
+    if d.code != 0 { return BAD_DATA; }
+    let r: i32 = event(s, t, d.doc.root);
+    json_free(d.doc);
+    r
+}
+fn end_line(s: *Stream, t: *Turn) -> i32 {
+    let mut line: Bytes = view(&mut s.line as *Vec<u8>);
+    s.line.len = 0;
+    if s.first {
+        s.first = false;
+        if line.len >= 3 && line.data[0] == 239 && line.data[1] == 187 && line.data[2] == 191 {
+            line.data = line.data + 3;
+            line.len -= 3;
+        }
+    }
+    if line.len == 0 { return dispatch_frame(s, t); }
+    // Only the data field contributes to the JSON body.
+    if line.len < 5 || line.data[0] != 100 || line.data[1] != 97 || line.data[2] != 116 ||
+       line.data[3] != 97 || line.data[4] != 58 { return PENDING; }
+    let mut start: u64 = 5;
+    if line.len > 5 && line.data[5] == 32 { start += 1; }
+    let frame: *Vec<u8> = &mut s.frame as *Vec<u8>;
+    if frame.len + line.len - start > JSON_MAX_BYTES { return TOO_LARGE; }
+    if frame.len > 0 && !vec_push(frame, 10 as u8) { return MEMORY; }
+    if !append(frame, Bytes { data: line.data + start, len: line.len - start }) { return MEMORY; }
+    PENDING
+}
+pub fn feed(s: *Stream, t: *Turn, data: *u8, n: u64) -> i32 {
+    let mut i: u64 = 0;
+    while i < n {
+        let c: u8 = data[i];
+        i += 1;
+        if s.cr && c == 10 { s.cr = false; continue; }
+        s.cr = c == 13;
+        if c == 10 || c == 13 {
+            let r: i32 = end_line(s, t);
+            if r != PENDING { return r; }
+        } else {
+            if s.line.len >= JSON_MAX_BYTES { return TOO_LARGE; }
+            if !vec_push(&mut s.line as *Vec<u8>, c) { return MEMORY; }
+        }
+    }
+    PENDING
+}
+pub fn end_stream(s: *Stream, t: *Turn) -> i32 {
+    if s.line.len > 0 {
+        let r: i32 = end_line(s, t);
+        if r != PENDING { return r; }
+    }
+    let r: i32 = dispatch_frame(s, t);
+    if r == PENDING { return BROKEN; }
+    r
+}

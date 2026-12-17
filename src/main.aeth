@@ -1,0 +1,353 @@
+// Aether Chat — single-owner event loop. All platform callbacks arrive on the
+// main thread. Host functions copy borrowed buffers before returning.
+use wire::{Writer, writer, raw, quote, uint, release, field, number, eq, lit, view, assign};
+use chat::{Chat, Turn, chat_new, turn_new, free_chat, free_turn, latest, write_chat, restore_chat, make_request, explanation, UNKNOWN_JOB, LOST_JOB, COMPLETE, PENDING, STOPPED, BROKEN, OFFLINE, TIMEOUT, TOO_LARGE, MEMORY};
+use responses::{Stream, stream_new, stream_reset, feed, end_stream, http_error, json_response};
+use json::{JsonInput, JsonValue, json_decode_bytes, json_free, JSON_MAX_BYTES};
+use vec::{Vec, vec_new, vec_free, vec_push};
+use bytes::Bytes;
+use sky::sample_sky;
+use guidance::{guidance, cocoa_selected};
+use usage::{Counters, read_limits};
+use astra::{level, effort_name, PERSISTENT};
+
+extern "C" {
+    fn mac_run(app: *void) -> i32;
+    fn mac_millis() -> u64;
+    fn mac_key_mode() -> i32;
+    fn mac_edit_key();
+    fn mac_watch(id: u64, data: *u8, len: u64);
+    fn mac_cancel_job(id: u64);
+    fn mac_snapshot(data: *u8, len: u64);
+    fn mac_delta(id: u64, data: *u8, len: u64);
+    fn mac_note(text: *u8);
+    fn mac_save(id: u64, data: *u8, len: u64) -> i32;
+    fn mac_delete(id: u64) -> i32;
+    fn mac_post(data: *u8, len: u64);
+    fn mac_stop();
+}
+struct App {
+    chats: Vec<*Chat>, selected: *Chat, active: *Chat, effort: i32, stream: Stream
+}
+
+fn find_chat(app: *App, id: u64) -> *Chat {
+    let mut i: u64 = 0;
+    while i < app.chats.len {
+        let c: *Chat = app.chats.data[i];
+        if c.id == id { return c; }
+        i += 1;
+    }
+    0 as *Chat
+}
+fn new_id(app: *App) -> u64 {
+    let mut id: u64 = mac_millis();
+    while find_chat(app, id) != 0 as *Chat { id += 1; }
+    id
+}
+fn persist(c: *Chat) {
+    let mut output: Writer = writer();
+    let w: *Writer = &mut output as *Writer;
+    write_chat(w, c, true, false);
+    if !w.ok || w.buf.len > JSON_MAX_BYTES || mac_save(c.id, w.buf.data, w.buf.len) == 0 {
+        mac_note("未能保存这次更改，请在退出前复制需要的内容。");
+    }
+    release(w);
+}
+fn render(app: *App, sent: bool) {
+    let mut output: Writer = writer();
+    let w: *Writer = &mut output as *Writer;
+    raw(w, "{\"effort\":"); quote(w, lit(effort_name(app.effort)));
+    raw(w, ",\"key\":"); uint(w, mac_key_mode() as u64);
+    if sent { raw(w, ",\"sent\":true"); }
+    raw(w, ",\"busy\":");
+    if app.active == 0 as *Chat { raw(w, "0"); } else { uint(w, app.active.id); }
+    raw(w, ",\"chats\":[");
+    let mut i: u64 = 0;
+    while i < app.chats.len {
+        if i > 0 { raw(w, ","); }
+        write_chat(w, app.chats.data[i], false, true);
+        i += 1;
+    }
+    raw(w, "],\"chat\":");
+    if app.selected == 0 as *Chat { raw(w, "null"); }
+    else { write_chat(w, app.selected, true, true); }
+    raw(w, "}");
+    if w.ok { mac_snapshot(w.buf.data, w.buf.len); }
+    else { mac_note(explanation(MEMORY)); }
+    release(w);
+}
+fn title_of(message: Bytes) -> Bytes {
+    let mut q: Bytes = message;
+    if cocoa_selected(message) && message.len > 11 {
+        q = Bytes { data: message.data + 11, len: message.len - 11 };
+    }
+    let mut i: u64 = 0;
+    let mut chars: u64 = 0;
+    while i < q.len {
+        let byte: u8 = q.data[i];
+        if byte == 10 || byte == 13 { break; }
+        if byte < 128 || byte >= 192 {
+            if chars >= 28 { break; }
+            chars += 1;
+        }
+        i += 1;
+    }
+    if i == 0 { return lit("新对话"); }
+    Bytes { data: q.data, len: i }
+}
+fn change_effort(app: *App, name: Bytes) {
+    let e: i32 = level(name);
+    if e == 0 { mac_note("GPT-6.3 Astra 不支持这个推理等级。"); return; }
+    app.effort = e;
+}
+fn erase(app: *App, c: *Chat) {
+    if latest(c).status == PENDING { mac_note("请先停止生成，再删除这条对话。"); return; }
+    if mac_delete(c.id) == 0 { mac_note("删除失败，对话已保留。"); return; }
+    let mut i: u64 = 0;
+    while i < app.chats.len && app.chats.data[i] != c { i += 1; }
+    if i >= app.chats.len { return; }
+    while i + 1 < app.chats.len {
+        app.chats.data[i] = app.chats.data[i + 1];
+        i += 1;
+    }
+    app.chats.len -= 1;
+    if app.selected == c { app.selected = 0 as *Chat; app.effort = PERSISTENT; }
+    free_chat(c);
+    render(app, false);
+}
+fn finish(app: *App, status: i32) {
+    let c: *Chat = app.active;
+    if c == 0 as *Chat { return; }
+    let t: *Turn = latest(c);
+    if t.effort == PERSISTENT && (status == OFFLINE || status == TIMEOUT || status == BROKEN) {
+        t.status = UNKNOWN_JOB;
+    } else { t.status = status; }
+    app.active = 0 as *Chat;
+    stream_reset(&mut app.stream as *Stream);
+    persist(c);
+    if status == PENDING && t.job.len > 0 {
+        mac_watch(c.id, t.job.data, t.job.len);
+        if t.cancelling { mac_cancel_job(c.id); }
+    } else { t.cancelling = false; }
+    render(app, false);
+}
+
+// Build the request and reserve storage before committing the user's message.
+// A retry only replaces the last incomplete turn, never a successful answer.
+fn submit(app: *App, c: *Chat, q: Bytes, retry: bool, body: *Writer) -> i32 {
+    let t: *Turn = turn_new(q, app.effort);
+    if t == 0 as *Turn { return MEMORY; }
+    make_request(body, c, t, retry);
+    if !body.ok { free_turn(t); return MEMORY; }
+    if body.buf.len > 4194304 || c.turns.len >= 4096 {
+        free_turn(t); return TOO_LARGE;
+    }
+    if retry {
+        let old: *Turn = latest(c);
+        c.turns.data[c.turns.len - 1] = t;
+        free_turn(old);
+    } else {
+        if !vec_push(&mut c.turns as *Vec<*Turn>, t) { free_turn(t); return MEMORY; }
+    }
+    if app.selected == 0 as *Chat {
+        if !assign(&mut c.title as *Vec<u8>, title_of(q)) ||
+           !vec_push(&mut app.chats as *Vec<*Chat>, c) { return MEMORY; }
+        app.selected = c;
+    }
+    c.updated = mac_millis();
+    app.active = c;
+    persist(c);
+    render(app, !retry);
+    mac_post(body.buf.data, body.buf.len);
+    PENDING
+}
+fn send(app: *App, text: Bytes, retry: bool) {
+    if app.active != 0 as *Chat { mac_note("请先等待当前回复，或停止生成。"); return; }
+    if mac_key_mode() == 0 { mac_edit_key(); return; }
+    let mut q: Bytes = text;
+    let mut c: *Chat = app.selected;
+    if c != 0 as *Chat && latest(c).status == PENDING { mac_note("这条对话的任务仍在运行。"); return; }
+    if retry {
+        if c == 0 as *Chat { return; }
+        let previous: *Turn = latest(c);
+        if previous.status == COMPLETE { return; }
+        q = view(&mut previous.prompt as *Vec<u8>);
+    }
+    if q.len == 0 { return; }
+    if q.len > 524288 { mac_note(explanation(TOO_LARGE)); return; }
+    let fresh: bool = c == 0 as *Chat;
+    if fresh { c = chat_new(new_id(app)); }
+    if c == 0 as *Chat { mac_note(explanation(MEMORY)); return; }
+    let mut body: Writer = writer();
+    let result: i32 = submit(app, c, q, retry, &mut body as *Writer);
+    release(&mut body as *Writer);
+    if result != PENDING {
+        if fresh { free_chat(c); }
+        mac_note(explanation(result));
+    }
+}
+fn command(app: *App, v: *JsonValue) {
+    let action: Bytes = field(v, "action");
+    if eq(action, "ready") { render(app, false); }
+    else if eq(action, "new") { app.selected = 0 as *Chat; app.effort = PERSISTENT; render(app, false); }
+    else if eq(action, "key") { mac_edit_key(); }
+    else if eq(action, "effort") {
+        change_effort(app, field(v, "effort"));
+        render(app, false);
+    } else if eq(action, "stop") {
+        let c: *Chat = app.selected;
+        if c == 0 as *Chat || c.id != number(v, "id") { return; }
+        let t: *Turn = latest(c);
+        if t.status != PENDING || t.cancelling { return; }
+        if t.effort == PERSISTENT {
+            t.cancelling = true;
+            if t.job.len > 0 { mac_cancel_job(c.id); }
+            render(app, false);
+        } else if app.active == c { mac_stop(); finish(app, STOPPED); }
+    } else if eq(action, "send") || eq(action, "retry") {
+        let id: u64 = number(v, "id");
+        if app.selected == 0 as *Chat && id != 0 { return; }
+        if app.selected != 0 as *Chat && app.selected.id != id { return; }
+        send(app, field(v, "text"), eq(action, "retry"));
+    } else {
+        let c: *Chat = find_chat(app, number(v, "id"));
+        if c == 0 as *Chat { return; }
+        if eq(action, "open") { app.selected = c; app.effort = latest(c).effort; render(app, false); }
+        else if eq(action, "delete") { erase(app, c); }
+        else if eq(action, "rename") {
+            let name: Bytes = field(v, "title");
+            if name.len > 0 && name.len <= 512 && assign(&mut c.title as *Vec<u8>, name) {
+                persist(c); render(app, false);
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub fn ac_restore(app: *App, id: u64, data: *u8, n: u64) -> i32 {
+    if id == 0 || id > 9007199254740991 || find_chat(app, id) != 0 as *Chat { return 0; }
+    let d: JsonInput = json_decode_bytes(data, n);
+    if d.code != 0 { return 0; }
+    let c: *Chat = chat_new(id);
+    let ok: bool = c != 0 as *Chat && number(d.doc.root, "id") == id &&
+        restore_chat(c, d.doc.root) && vec_push(&mut app.chats as *Vec<*Chat>, c);
+    json_free(d.doc);
+    if !ok { free_chat(c); return 0; }
+    let t: *Turn = latest(c);
+    if t.status == PENDING && t.job.len > 0 { mac_watch(c.id, t.job.data, t.job.len); }
+    1
+}
+#[no_mangle]
+pub fn ac_refresh(app: *App) { render(app, false); }
+#[no_mangle]
+pub fn ac_action(app: *App, data: *u8, n: u64) {
+    let d: JsonInput = json_decode_bytes(data, n);
+    if d.code != 0 { mac_note("内容无法读取，请缩短后重试。"); return; }
+    command(app, d.doc.root);
+    json_free(d.doc);
+}
+#[no_mangle]
+pub fn ac_guidance() -> *u8 { guidance() }
+#[no_mangle]
+pub fn ac_explanation(code: i32) -> *u8 { explanation(code) }
+#[no_mangle]
+pub fn ac_limits(app: *App, data: *u8, n: u64) {
+    if app.active == 0 as *Chat || n > 1024 { return; }
+    let d: JsonInput = json_decode_bytes(data,n);
+    if d.code != 0 { return; }
+    let t: *Turn = latest(app.active);
+    read_limits(&mut t.meter as *Counters, d.doc.root);
+    json_free(d.doc);
+}
+#[no_mangle]
+pub fn ac_chunk(app: *App, data: *u8, n: u64) -> i32 {
+    let c: *Chat = app.active;
+    if c == 0 as *Chat { return 1; }
+    let t: *Turn = latest(c);
+    let before: u64 = t.answer.len;
+    let r: i32 = feed(&mut app.stream as *Stream, t, data, n);
+    if r != PENDING { finish(app, r); return 1; }
+    if t.answer.len > before && app.selected == c {
+        mac_delta(c.id, t.answer.data + before, t.answer.len - before);
+    }
+    0
+}
+#[no_mangle]
+pub fn ac_end(app: *App, http: i32, data: *u8, n: u64) {
+    if app.active == 0 as *Chat { return; }
+    let t: *Turn = latest(app.active);
+    if http == -1 { finish(app, OFFLINE); }
+    else if http == -2 { finish(app, TIMEOUT); }
+    else if http == -3 { finish(app, TOO_LARGE); }
+    else if http == -4 { finish(app, BROKEN); }
+    else if http < 200 || http >= 300 { finish(app, http_error(http, data, n)); }
+    else if n > 0 { finish(app, json_response(t, data, n)); }
+    else { finish(app, end_stream(&mut app.stream as *Stream, t)); }
+}
+
+// Called only for an existing background response. Retry retrieval on a
+// transport failure, never the original paid POST. 0=finished, 1=poll, 2=backoff.
+#[no_mangle]
+pub fn ac_poll(app: *App, id: u64, http: i32, data: *u8, n: u64, cancel: i32) -> i32 {
+    let c: *Chat = find_chat(app, id);
+    if c == 0 as *Chat { return 0; }
+    let t: *Turn = latest(c);
+    if t.status != PENDING || t.job.len == 0 || t.effort != PERSISTENT { return 0; }
+    let mut result: i32 = PENDING;
+    if http >= 200 && http < 300 {
+        result = json_response(t, data, n);
+    } else if http == 404 && cancel == 0 {
+        result = LOST_JOB;
+    } else {
+        if cancel != 0 { t.cancelling = false; mac_note("未能确认取消，仍会查询任务状态。"); }
+        if !t.poll_error || cancel != 0 { t.poll_error = true; render(app, false); }
+        return 2;
+    }
+    if result == PENDING {
+        if t.poll_error || t.cancelling {
+            t.poll_error = false;
+            t.cancelling = false;
+            render(app, false);
+        }
+        return 1;
+    }
+    t.cancelling = false;
+    t.poll_error = false;
+    t.status = result;
+    vec_free(&mut t.job as *Vec<u8>);
+    c.updated = mac_millis();
+    persist(c);
+    render(app, false);
+    if app.selected != c && result == COMPLETE { mac_note("一条 Persistent 后台回复已完成。"); }
+    0
+}
+
+#[no_mangle]
+pub fn ac_quit(app: *App) {
+    if app.active != 0 as *Chat {
+        let submitting: bool = latest(app.active).effort == PERSISTENT;
+        mac_stop();
+        finish(app, if submitting { UNKNOWN_JOB } else { STOPPED });
+    }
+}
+
+#[no_mangle]
+pub fn ac_sky(seconds: f64, out: *f32, capacity: u64) -> i32 {
+    sample_sky(seconds, out, capacity, false)
+}
+#[no_mangle]
+pub fn ac_wave(seconds: f64, out: *f32, capacity: u64) -> i32 {
+    sample_sky(seconds, out, capacity, true)
+}
+
+fn main() -> i32 {
+    let mut state: App = App { chats: vec_new(), effort: PERSISTENT, selected: 0 as *Chat,
+        active: 0 as *Chat, stream: stream_new() };
+    let app: *App = &mut state as *App;
+    let result: i32 = mac_run(app as *void);
+    stream_reset(&mut app.stream as *Stream);
+    let mut i: u64 = 0;
+    while i < app.chats.len { free_chat(app.chats.data[i]); i += 1; }
+    vec_free(&mut app.chats as *Vec<*Chat>);
+    result
+}

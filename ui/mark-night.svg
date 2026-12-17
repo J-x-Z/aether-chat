@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="forest" x1=".12" y1="0" x2=".8" y2="1">
+      <stop stop-color="#768bff"/><stop offset="1" stop-color="#38266f"/>
+    </linearGradient>
+    <linearGradient id="mist" x1=".15" y1=".4" x2=".95" y2=".5">
+      <stop stop-color="#a9d6ff"/><stop offset="1" stop-color="#f7f4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="246" height="246" rx="59" fill="url(#forest)"/>
+  <path d="M64 6H192A58 58 0 0 1 250 64V192A58 58 0 0 1 192 250H64A58 58 0 0 1 6 192V64A58 58 0 0 1 64 6Z" fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="2"/>
+  <circle cx="177" cy="77" r="18" fill="#ffdbac"/>
+  <path d="M39 175 102 63Q113 44 125 63L172 143Q157 139 139 142L114 98 79 161Z" fill="white"/>
+  <path d="M37 196C77 151 178 119 222 177C173 150 142 166 100 186C77 197 55 199 37 196Z" fill="url(#mist)"/>
+  <path d="M122 197Q176 158 213 195Q166 184 122 197Z" fill="#bba6ff"/>
+</svg>

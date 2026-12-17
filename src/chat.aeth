@@ -1,0 +1,192 @@
+// The chat owns a vector of turns. Only a complete turn is replayed as context.
+use wire::{Writer, raw, quote, uint, lit, view, field, number, assign, eq};
+use vec::{Vec, vec_new, vec_free, vec_push};
+use bytes::Bytes;
+use usage::{Counters, restore_usage, write_usage};
+use guidance::instructions;
+use astra::{settings, level, effort_name, valid_job, PERSISTENT};
+use json::{JsonValue, json_get, json_kind, JSON_ARRAY, JSON_TRUE};
+
+extern "C" {
+    fn calloc(count: usize, width: usize) -> *void;
+    fn free(p: *void);
+}
+
+pub const COMPLETE: i32 = 0;
+pub const PENDING: i32 = 1;
+pub const STOPPED: i32 = 2;
+pub const BROKEN: i32 = 3;
+pub const NO_TEXT: i32 = 4;
+pub const TRUNCATED: i32 = 5;
+pub const BAD_DATA: i32 = 6;
+pub const NO_KEY: i32 = 7;
+pub const NO_MODEL: i32 = 8;
+pub const QUOTA: i32 = 9;
+pub const RATE: i32 = 10;
+pub const CONTEXT: i32 = 11;
+pub const REJECTED: i32 = 12;
+pub const UNAVAILABLE: i32 = 13;
+pub const OFFLINE: i32 = 14;
+pub const TIMEOUT: i32 = 15;
+pub const BLOCKED: i32 = 16;
+pub const TOO_LARGE: i32 = 17;
+pub const MEMORY: i32 = 18;
+pub const PERMISSION: i32 = 19;
+pub const UNKNOWN_JOB: i32 = 20;
+pub const LOST_JOB: i32 = 21;
+
+pub fn explanation(code: i32) -> *u8 {
+    if code == PENDING || code == COMPLETE { return ""; }
+    if code == STOPPED { return "已停止生成"; }
+    if code == BROKEN { return "连接中断，回复可能不完整。请检查网络后重试。"; }
+    if code == NO_TEXT { return "没有收到文本回复，请调整问题后重试。"; }
+    if code == TRUNCATED { return "回复达到了输出上限。可以缩小问题范围后重试。"; }
+    if code == BAD_DATA { return "没有收到有效的回复。请检查网络后重试。"; }
+    if code == NO_KEY { return "密钥无效或已失效。请在「API 密钥」中更新后重试。"; }
+    if code == NO_MODEL { return "当前项目无法使用 GPT-6.3 Astra，请检查密钥和项目权限。"; }
+    if code == QUOTA { return "当前项目额度不足。请核对赠送额度所在的组织和可用余额。"; }
+    if code == RATE { return "请求过于频繁，请稍后再试。"; }
+    if code == CONTEXT { return "对话超出模型的上下文长度。请新建对话，或缩短问题。"; }
+    if code == REJECTED { return "请求未被接受。请检查项目权限、推理模式或消息内容。"; }
+    if code == UNAVAILABLE { return "OpenAI 服务暂时不可用，请稍后重试。"; }
+    if code == OFFLINE { return "无法连接到 OpenAI。请检查网络后重试。"; }
+    if code == TIMEOUT { return "等待回复超时，请稍后重试。"; }
+    if code == BLOCKED { return "回复未能完整生成。请调整问题后再试。"; }
+    if code == TOO_LARGE { return "内容过长。请分段发送，或新建对话。"; }
+    if code == MEMORY { return "可用内存不足，请稍后重试。"; }
+    if code == PERMISSION { return "当前项目没有访问权限。请检查密钥权限。"; }
+    if code == UNKNOWN_JOB { return "未能确认后台任务是否已提交。请先查看用量，重新发送可能重复计费。"; }
+    if code == LOST_JOB { return "无法取回后台任务。请确认密钥属于原项目，或检查回复是否已过期。"; }
+    "请求未完成，请重试。"
+}
+
+pub struct Turn {
+    prompt: Vec<u8>, answer: Vec<u8>, effort: i32, status: i32,
+    meter: Counters, phased: bool,
+    job: Vec<u8>, cancelling: bool, poll_error: bool
+}
+pub struct Chat {
+    id: u64, updated: u64, title: Vec<u8>, turns: Vec<*Turn>
+}
+
+pub fn free_turn(t: *Turn) {
+    if t == 0 as *Turn { return; }
+    vec_free(&mut t.prompt as *Vec<u8>);
+    vec_free(&mut t.answer as *Vec<u8>);
+    vec_free(&mut t.job as *Vec<u8>);
+    free(t as *void);
+}
+pub fn turn_new(prompt: Bytes, effort: i32) -> *Turn {
+    let t: *Turn = calloc(1, size_of(Turn) as usize) as *Turn;
+    if t == 0 as *Turn { return t; }
+    if !assign(&mut t.prompt as *Vec<u8>, prompt) {
+        free_turn(t);
+        return 0 as *Turn;
+    }
+    t.effort = effort;
+    t.status = PENDING;
+    t
+}
+pub fn chat_new(id: u64) -> *Chat {
+    let c: *Chat = calloc(1, size_of(Chat) as usize) as *Chat;
+    if c != 0 as *Chat { c.id = id; c.updated = id; }
+    c
+}
+pub fn free_chat(c: *Chat) {
+    if c == 0 as *Chat { return; }
+    let mut i: u64 = 0;
+    while i < c.turns.len { free_turn(c.turns.data[i]); i += 1; }
+    vec_free(&mut c.turns as *Vec<*Turn>);
+    vec_free(&mut c.title as *Vec<u8>);
+    free(c as *void);
+}
+pub fn latest(c: *Chat) -> *Turn { c.turns.data[c.turns.len - 1] }
+
+// Disk format and UI snapshots share turn fields. Error labels are derived locally.
+pub fn write_turn(w: *Writer, t: *Turn, ui: bool) {
+    raw(w, "{\"q\":"); quote(w, view(&mut t.prompt as *Vec<u8>));
+    raw(w, ",\"a\":"); quote(w, view(&mut t.answer as *Vec<u8>));
+    raw(w, ",\"effort\":"); quote(w, lit(effort_name(t.effort)));
+    if t.job.len > 0 && !ui { raw(w, ",\"job\":"); quote(w, view(&mut t.job as *Vec<u8>)); }
+    if t.cancelling && ui { raw(w, ",\"cancelling\":true"); }
+    if t.poll_error && ui { raw(w, ",\"pollError\":true"); }
+    raw(w, ",\"status\":"); uint(w, t.status as u64);
+    write_usage(w, &mut t.meter as *Counters);
+    if t.phased { raw(w, ",\"phased\":true"); }
+    if ui && t.status >= STOPPED {
+        raw(w, ",\"note\":"); quote(w, lit(explanation(t.status)));
+    }
+    raw(w, "}");
+}
+pub fn write_chat(w: *Writer, c: *Chat, full: bool, ui: bool) {
+    raw(w, "{\"id\":"); uint(w, c.id);
+    raw(w, ",\"updated\":"); uint(w, c.updated);
+    raw(w, ",\"title\":"); quote(w, view(&mut c.title as *Vec<u8>));
+    if ui && latest(c).status == PENDING { raw(w, ",\"working\":true"); }
+    if full {
+        raw(w, ",\"turns\":[");
+        let mut i: u64 = 0;
+        while i < c.turns.len {
+            if i > 0 { raw(w, ","); }
+            write_turn(w, c.turns.data[i], ui);
+            i += 1;
+        }
+        raw(w, "]");
+    }
+    raw(w, "}");
+}
+
+pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
+    let turns: *JsonValue = json_get(doc, "turns");
+    if json_kind(turns) != JSON_ARRAY || turns.count == 0 { return false; }
+    c.updated = number(doc, "updated");
+    let name: Bytes = field(doc, "title");
+    if name.len == 0 || name.len > 512 || !assign(&mut c.title as *Vec<u8>, name) { return false; }
+    let mut p: *JsonValue = turns.first;
+    while p != 0 as *JsonValue {
+        let effort: i32 = level(field(p, "effort"));
+        let prompt: Bytes = field(p, "q");
+        if effort == 0 || prompt.len == 0 { return false; }
+        let t: *Turn = turn_new(prompt, effort);
+        if t == 0 as *Turn { return false; }
+        if !assign(&mut t.answer as *Vec<u8>, field(p, "a")) || !vec_push(&mut c.turns as *Vec<*Turn>, t) {
+            free_turn(t); return false;
+        }
+        let code: u64 = number(p, "status");
+        if code > LOST_JOB as u64 { return false; }
+        t.status = code as i32;
+        // The final persistent turn can be polled again after a restart.
+        if t.status == PENDING && t.effort == PERSISTENT && p.next == 0 as *JsonValue {
+            let id: Bytes = field(p, "job");
+            if valid_job(id) {
+                if !assign(&mut t.job as *Vec<u8>, id) { return false; }
+            } else { t.status = UNKNOWN_JOB; }
+        } else if t.status == PENDING || (t.status == COMPLETE && t.answer.len == 0) { t.status = BROKEN; }
+        restore_usage(&mut t.meter as *Counters, p);
+        t.phased = json_kind(json_get(p, "phased")) == JSON_TRUE;
+        p = p.next;
+    }
+    true
+}
+
+// Replay only complete exchanges. Pending, stopped and failed turns stay visible locally.
+pub fn make_request(w: *Writer, c: *Chat, next: *Turn, retry: bool) {
+    settings(w, next.effort);
+    instructions(w, view(&mut next.prompt as *Vec<u8>));
+    raw(w, ",\"input\":[");
+    let mut count: u64 = c.turns.len;
+    if retry && count > 0 { count -= 1; }
+    let mut i: u64 = 0;
+    while i < count {
+        let t: *Turn = c.turns.data[i];
+        if t.status == COMPLETE {
+            raw(w, "{\"role\":\"user\",\"content\":"); quote(w, view(&mut t.prompt as *Vec<u8>));
+            raw(w, "},{\"role\":\"assistant\",\"content\":"); quote(w, view(&mut t.answer as *Vec<u8>));
+            if t.phased { raw(w, ",\"phase\":\"final_answer\""); }
+            raw(w, "},");
+        }
+        i += 1;
+    }
+    raw(w, "{\"role\":\"user\",\"content\":"); quote(w, view(&mut next.prompt as *Vec<u8>));
+    raw(w, "}]}");
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>Aether Chat</title>
+<link rel="stylesheet" href="chat.css">
+<script defer src="format.js"></script>
+<script defer src="chat.js"></script>
+<script defer src="sky.js"></script>
+</head>
+<body>
+<div id="layout">
+  <aside id="sidebar" aria-label="对话侧栏">
+    <div class="brand"><img src="mark-night.svg" width="33" height="33" alt="">Aether Chat</div>
+    <button id="new" class="side-row"><span data-icon="plus"></span>新对话<kbd>⌘ N</kbd></button>
+    <label class="side-row search"><span data-icon="search"></span>
+      <input id="search" type="search" placeholder="搜索对话" aria-label="搜索对话标题" autocomplete="off" spellcheck="false"><kbd>⌘ K</kbd>
+    </label>
+    <section class="recents">
+      <h2 id="recentTitle">最近对话</h2>
+      <div id="list"></div>
+    </section>
+    <div class="side-foot">
+      <button class="side-row" id="usage" title="打开 OpenAI 用量统计"><span data-icon="chart"></span>用量统计<span data-icon="external"></span></button>
+      <button class="side-row" id="credits" title="在 OpenAI 平台查看赠送额度和到期时间"><span data-icon="coins"></span>赠送额度<span data-icon="external"></span></button>
+      <button class="side-row" id="studio" title="在浏览器中打开 Fallenstar.Studio 官网" aria-label="Fallenstar.Studio 官网"><span data-icon="star"></span>Fallenstar.Studio<span data-icon="external"></span></button>
+    </div>
+  </aside>
+  <main id="main">
+    <canvas id="sky" aria-hidden="true"></canvas>
+    <header>
+      <button class="icon-button" id="toggle" title="显示或隐藏侧栏　⌥⌘S" aria-label="切换侧栏"><span data-icon="sidebar"></span></button>
+      <i class="divider"></i><span id="title">新对话</span>
+      <button id="motion" title="AetherLang · 6 量子比特实时模拟" aria-pressed="true">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="4.4" transform="rotate(-36 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.4" transform="rotate(36 12 12)"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>
+        <span>6 Qubits</span><span id="playState"></span>
+      </button>
+      <button id="key" title="管理 OpenAI 密钥　⌘,"><span data-icon="key"></span><span id="keyLabel">设置 API 密钥</span></button>
+    </header>
+    <div id="stage">
+      <section id="intro">
+        <div id="art" aria-hidden="true"></div>
+        <h1>今天想聊点什么？</h1>
+      </section>
+      <div id="scroll" hidden><div id="messages" role="log" aria-label="对话内容"></div></div>
+      <div id="composeArea">
+        <button id="jump" class="icon-button" hidden aria-label="回到最新消息" title="回到最新消息"><span data-icon="down"></span></button>
+        <div id="compose">
+          <textarea id="prompt" rows="1" placeholder="输入问题，或粘贴一段内容…" aria-label="消息" spellcheck="false" autocomplete="off" maxlength="131072"></textarea>
+          <div id="tools">
+            <button id="choose" aria-haspopup="menu" aria-expanded="false" title="GPT-6.3 Astra · 切换推理强度">
+              <span data-icon="spark"></span><span id="modelLabel">GPT-6.3 Astra</span><i class="divider"></i><span id="effortLabel">Persistent</span><span data-icon="chevron"></span>
+            </button>
+            <button id="skill" title="为本条消息选择技能" aria-label="选择技能" aria-haspopup="menu" aria-expanded="false"><span data-icon="layers"></span><span id="skillLabel">技能</span><span data-icon="chevron"></span></button>
+            <button id="returnBusy" hidden>查看正在生成的回复</button>
+            <button id="send" disabled title="发送　↵" aria-label="发送"><span data-icon="up"></span></button>
+          </div>
+        </div>
+      </div>
+      <div id="prompts" aria-label="常用提示">
+        <button data-prompt="请独立检查下面的论证，找出隐含假设、逻辑跳步和反例。按影响程度排序，逐条指出原文依据。&#10;&#10;"><span data-icon="search"></span>检查论证</button>
+        <button data-prompt="请复核以下代码，优先找出可复现的错误和边界情况，并给出最小修复建议。&#10;&#10;"><span data-icon="code"></span>复核代码</button>
+        <button data-prompt="请对照以下材料，指出互相矛盾或缺少依据的说法。标明对应段落，无法确认的地方单独列出。&#10;&#10;"><span data-icon="copy"></span>交叉核对</button>
+        <button data-prompt="请重新推导下面的计算，检查公式、单位和数值，标出首个出错的步骤。&#10;&#10;"><span data-icon="chart"></span>验算结果</button>
+      </div>
+    </div>
+    <footer><span id="modeNote" title="Persistent 会在 OpenAI 端保存本次响应，方便退出后取回。可能消耗更多额度。">后台最长 24 小时 · 云端保存本次响应</span><i class="divider" id="noteDivider"></i><span data-icon="enter"></span>发送<span class="sep">·</span><span class="shift">Shift</span><span data-icon="enter"></span>换行</footer>
+  </main>
+</div>
+<div id="menu" role="menu" hidden></div>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <form id="form">
+    <h2 id="dialogTitle"></h2>
+    <p id="dialogText"></p>
+    <input id="dialogInput" autocomplete="off" spellcheck="false">
+    <div class="actions"><button type="button" id="cancel">取消</button><button type="submit" id="confirm">确定</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

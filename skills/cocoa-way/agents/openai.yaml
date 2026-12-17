@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cocoa-Way"
+  short_description: "在 Mac 上运行和诊断 Linux 虚拟机、容器及 Wayland 图形应用"
+  default_prompt: "用 $cocoa-way 检查这台 Mac 的环境，帮我运行 Linux 图形应用。"

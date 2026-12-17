@@ -1,0 +1,48 @@
+// The only model this client can request is GPT-6.3 Astra. No fallback or
+// substitution is performed. Persistent is a separate protocol, not an effort.
+use bytes::Bytes;
+use wire::{Writer, raw, quote, lit, eq};
+
+pub const MAX_EFFORT: i32 = 5;
+pub const PERSISTENT: i32 = 6;
+pub fn level(s: Bytes) -> i32 {
+    if eq(s, "low") { return 1; }
+    if eq(s, "medium") { return 2; }
+    if eq(s, "high") { return 3; }
+    if eq(s, "xhigh") { return 4; }
+    if eq(s, "max") { return MAX_EFFORT; }
+    if eq(s, "persistent") { return PERSISTENT; }
+    0
+}
+pub fn effort_name(e: i32) -> *u8 {
+    if e == 1 { return "low"; }
+    if e == 2 { return "medium"; }
+    if e == 3 { return "high"; }
+    if e == 4 { return "xhigh"; }
+    if e == MAX_EFFORT { return "max"; }
+    if e == PERSISTENT { return "persistent"; }
+    ""
+}
+pub fn settings(w: *Writer, e: i32) {
+    raw(w, "{\"model\":\"gpt-6.3-astra\",");
+    if e == PERSISTENT {
+        // Retain the server response so the app can resume after the Mac sleeps.
+        raw(w, "\"background\":true,\"store\":true,\"tools\":[{\"type\":\"clock\"}],");
+        raw(w, "\"reasoning\":{\"experimental\":{\"persistent\":{\"deadline\":\"24h\"}}}");
+    } else if e >= 1 && e <= MAX_EFFORT {
+        raw(w, "\"stream\":true,\"store\":false,\"reasoning\":{\"effort\":");
+        quote(w, lit(effort_name(e))); raw(w, "}");
+    } else { w.ok = false; }
+}
+pub fn valid_job(id: Bytes) -> bool {
+    if id.len < 6 || id.len > 256 || !eq(Bytes { data: id.data, len: 5 }, "resp_") { return false; }
+    let mut i: u64 = 5;
+    while i < id.len {
+        let c: u8 = id.data[i];
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

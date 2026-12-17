@@ -1,0 +1,54 @@
+// All protocol strings are counted UTF-8. C strings are only used for literals.
+use bytes::{Bytes, bytes_append, bytes_equal};
+use vec::{Vec, vec_new, vec_free};
+use json::{JsonValue, json_get, json_kind, json_quote, json_u64, json_write_u64, JSON_STRING};
+use result::Result;
+
+extern "C" { fn strlen(s: *u8) -> usize; }
+
+pub fn lit(s: *u8) -> Bytes { Bytes { data: s, len: strlen(s) as u64 } }
+pub fn view(buf: *Vec<u8>) -> Bytes { Bytes { data: buf.data, len: buf.len } }
+pub fn eq(b: Bytes, s: *u8) -> bool { bytes_equal(b, lit(s)) }
+pub fn field(v: *JsonValue, key: *u8) -> Bytes {
+    let node: *JsonValue = json_get(v, key);
+    if json_kind(node) != JSON_STRING { return lit(""); }
+    node.text
+}
+pub fn number(v: *JsonValue, key: *u8) -> u64 {
+    match json_u64(json_get(v, key)) {
+        Result::Ok(n) => n, Result::Err(_) => 0,
+    }
+}
+pub fn append(dst: *Vec<u8>, s: Bytes) -> bool {
+    match bytes_append(dst, s) {
+        Result::Ok(_) => true, Result::Err(_) => false,
+    }
+}
+// Allocate first so failure leaves the previous buffer untouched.
+pub fn assign(dst: *Vec<u8>, s: Bytes) -> bool {
+    let mut tmp: Vec<u8> = vec_new();
+    if !append(&mut tmp as *Vec<u8>, s) { return false; }
+    vec_free(dst);
+    *dst = tmp;
+    true
+}
+
+// A failed write poisons this writer. Never forward a truncated JSON document.
+pub struct Writer { buf: Vec<u8>, ok: bool }
+pub fn writer() -> Writer { Writer { buf: vec_new(), ok: true } }
+pub fn raw(w: *Writer, s: *u8) {
+    if w.ok { w.ok = append(&mut w.buf as *Vec<u8>, lit(s)); }
+}
+pub fn quote(w: *Writer, s: Bytes) {
+    if !w.ok { return; }
+    match json_quote(&mut w.buf as *Vec<u8>, s) {
+        Result::Ok(_) => {}, Result::Err(_) => { w.ok = false; },
+    }
+}
+pub fn uint(w: *Writer, n: u64) {
+    if !w.ok { return; }
+    match json_write_u64(&mut w.buf as *Vec<u8>, n) {
+        Result::Ok(_) => {}, Result::Err(_) => { w.ok = false; },
+    }
+}
+pub fn release(w: *Writer) { vec_free(&mut w.buf as *Vec<u8>); }
