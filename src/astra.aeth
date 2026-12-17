@@ -24,17 +24,27 @@ pub fn effort_name(e: i32) -> *u8 {
     if e == PERSISTENT { return "persistent"; }
     ""
 }
-pub fn settings(w: *Writer, e: i32, mask: u64) {
+fn persistent(w: *Writer) {
+    raw(w, "\"reasoning\":{\"experimental\":{\"persistent\":{\"deadline\":\"24h\"}}}");
+}
+pub fn persistent_update(w: *Writer) {
+    // Both change at the same boundary. A top-level clock would be active
+    // before Persistent and is rejected on transcripts with prior answers.
+    raw(w, "{\"type\":\"configuration_update\",\"tools\":{\"add\":[{\"definition\":{\"type\":\"clock\"}}]},");
+    persistent(w);
+    raw(w, "},");
+}
+pub fn settings(w: *Writer, e: i32, mask: u64, has_history: bool) {
     raw(w, "{\"model\":\"gpt-6.3-astra\",");
     if e == PERSISTENT {
         // Retain the server response so the app can resume after the Mac sleeps.
-        raw(w, "\"background\":true,\"store\":true,");
-        raw(w, "\"reasoning\":{\"experimental\":{\"persistent\":{\"deadline\":\"24h\"}}}");
+        raw(w, "\"background\":true,\"store\":true");
+        if !has_history { raw(w, ","); persistent(w); }
     } else if e >= 1 && e <= MAX_EFFORT {
         raw(w, "\"stream\":true,\"store\":false,\"reasoning\":{\"effort\":");
         quote(w, lit(effort_name(e))); raw(w, "}");
     } else { w.ok = false; }
-    add_tools(w, mask, e == PERSISTENT);
+    add_tools(w, mask, e == PERSISTENT && !has_history);
 }
 pub fn valid_job(id: Bytes) -> bool {
     if id.len < 6 || id.len > 256 || !eq(Bytes { data: id.data, len: 5 }, "resp_") { return false; }

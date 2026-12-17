@@ -64,6 +64,12 @@ int main(void) {
         for (NSString *bad in @[@"file:///secret",@"https://fixture@site.example/api",@"http://example.org/",@"https://127.0.0.1/",
             @"https://example.org/mcp?token=not-allowed",@"https://localhost/mcp"]) assert(!ACServerAddress(bad));
         assert(!ACPublicLink(@"javascript:alert(1)") && !ACIdentifier(@"file-../anything",@"file-"));
+        NSArray *names=@[@"clock",@"web_search",@"code_interpreter",@"image_generation"];
+        assert([ACRejectionCode(@"tools[0]",names) isEqual:@"client_param_persistent"]);
+        assert([ACRejectionCode(@"tools[2].container",names) isEqual:@"client_param_code_interpreter"]);
+        assert([ACRejectionCode(@"tools[38]",names) isEqual:@"client_tool_failed"]);
+        assert([ACRejectionCode(@"input[12].tools.add[0]",names) isEqual:@"client_param_persistent"]);
+        assert(!ACRejectionCode(@"input[1].content",names));
         ACResources *r=[ACResources new];
         r.endpoint=@"https://example.org/mcp";r.accessToken=@"dummy";r.vectorID=@"vs_external";
         NSArray *kinds=@[@"search",@"video",@"image",@"data"];

@@ -221,6 +221,47 @@ int32_t mac_run(ACApp handle) {
         status(0);assert([last()[@"details"] containsString:@"image"] && [last()[@"a"] isEqual:@"已生成图片。"]);
         assert([json(saved.bytes,saved.length)[@"turns"][0][@"toolMask"] isEqual:@11]);
         puts("PASS  Clock and optional tools coexist; mutually exclusive environments, attachment-only output and serialized tool state");
+
+        // Restore a pre-tools answer followed by a rejected Persistent turn.
+        // The retry must preserve the earlier pair and send the new question once.
+        NSData *old=[NSJSONSerialization dataWithJSONObject:@{@"id":@900,@"title":@"Previous session",
+            @"updated":@1,@"turns":@[
+              @{@"q":@"one",@"a":@"first answer",@"status":@0,@"effort":@"persistent",@"phased":@YES},
+              @{@"q":@"two",@"a":@"",@"status":@12,@"effort":@"persistent",@"toolMask":@11}
+        ]} options:0 error:nil];
+        assert(ac_restore(app,900,old.bytes,old.length));
+        act(@{@"action":@"open",@"id":@900});
+        NSDictionary *again=@{@"action":@"retry",@"id":@900,@"toolMask":@11};
+        act(again);
+        NSArray *input=body[@"input"];
+        assert([body[@"background"] boolValue] && [body[@"store"] boolValue] && !body[@"reasoning"]);
+        assert([[body[@"tools"] valueForKey:@"type"] isEqual:[expected subarrayWithRange:NSMakeRange(1,3)]]);
+        assert(input.count==4 && [input[1][@"phase"] isEqual:@"final_answer"] && [input[3][@"content"] isEqual:@"two"]);
+        assert([input[2][@"type"] isEqual:@"configuration_update"]);
+        assert([input[2][@"reasoning"][@"experimental"][@"persistent"][@"deadline"] isEqual:@"24h"]);
+        assert([input[2][@"tools"][@"add"][0][@"definition"][@"type"] isEqual:@"clock"]);
+        end(400,@"{\"error\":{\"param\":\"reasoning.experimental.persistent\",\"code\":\"invalid_value\",\"message\":\"private fixture\"}}");
+        status(26);assert([last()[@"note"] containsString:@"Persistent"]);
+        assert(![[[NSString alloc] initWithData:saved encoding:NSUTF8StringEncoding] containsString:@"private fixture"]);
+        assert([json(saved.bytes,saved.length)[@"turns"][1][@"status"] intValue]==12);
+        act(@{@"action":@"delete",@"id":@900});
+        assert(ac_restore(app,900,saved.bytes,saved.length));act(@{@"action":@"open",@"id":@900});status(26);
+        act(again);assert([body[@"input"] isEqual:input]);
+        end(200,@"{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"second answer\"}]}]}");
+        status(0);
+        act(@{@"action":@"send",@"id":@900,@"text":@"three"});
+        assert([body[@"input"] count]==6 && [body[@"input"][4][@"type"] isEqual:@"configuration_update"] && !body[@"tools"]);
+        end(400,@"{\"error\":{\"code\":\"client_param_web_search\"}}");status(28);
+        assert([last()[@"note"] containsString:@"联网搜索"]);
+        act(@{@"action":@"effort",@"effort":@"high"});act(again);
+        assert([body[@"input"] count]==5 && [body[@"reasoning"][@"effort"] isEqual:@"high"] && [body[@"stream"] boolValue]);
+        end(400,@"{}");
+        act(@{@"action":@"new"});act(send);NSNumber *firstID=view[@"busy"];
+        end(400,@"{}");
+        act(@{@"action":@"retry",@"id":firstID});
+        assert([body[@"tools"][0][@"type"] isEqual:@"clock"] && [body[@"input"] count]==1);
+        end(400,@"{}");
+        puts("PASS  Persistent replay and retry across upgrades, single clock update, private diagnostics, mode switches");
     }
     return 0;
 }

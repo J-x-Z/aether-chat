@@ -43,6 +43,25 @@ NSMutableURLRequest *ACRequest(KeyStore *keys,NSString *path,NSString *method) {
     return r;
 }
 
+// Match an API parameter against the actual tool order. Never show the raw
+// error body, which could include a credential or private input.
+NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames) {
+    if ([parameter rangeOfString:@"^input\\[[0-9]+\\]\\.reasoning\\.experimental\\.persistent(\\.|$)"
+        options:NSRegularExpressionSearch].location==0) return @"client_param_persistent";
+    if ([parameter rangeOfString:@"^input\\[[0-9]+\\]\\.tools(\\.|$)" options:NSRegularExpressionSearch].location==0)
+        return @"client_param_persistent"; // the sole input tool update adds clock
+    if (![parameter hasPrefix:@"tools"]) return nil;
+    NSRange range=[parameter rangeOfString:@"^tools\\[[0-9]{1,3}\\]" options:NSRegularExpressionSearch];
+    if (range.location==0) {
+        NSUInteger index=[[parameter substringWithRange:NSMakeRange(6,range.length-7)] integerValue];
+        NSString *name=index<toolNames.count?ACText(toolNames[index]):@"";
+        if ([name isEqual:@"clock"]) return @"client_param_persistent";
+        if ([@[@"web_search",@"image_generation",@"code_interpreter",@"shell",@"file_search",@"video_read",@"mcp",@"tool_search"] containsObject:name])
+            return [@"client_param_" stringByAppendingString:name];
+    }
+    return @"client_tool_failed";
+}
+
 @implementation ACFile
 + (instancetype)select:(NSURL *)url kind:(NSString *)kind {
     if (!url.isFileURL || [url.lastPathComponent hasPrefix:@"."]) return nil;

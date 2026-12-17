@@ -2,7 +2,7 @@
 
 一款用 [AetherLang](https://github.com/J-x-Z/AetherLang) 编写的 macOS 客户端。适合把代码、推导或实验结果交给 GPT-6.3 Astra 做一次独立复核。
 
-**[下载 Aether Chat 1.3.0 · Apple 芯片版 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.0/Aether-Chat-1.3.0-macOS-arm64.dmg)**　·　[校验值与发行说明](https://github.com/J-x-Z/aether-chat/releases/tag/v1.3.0)　·　[Fallenstar.Studio](https://fallenstar.studio/)
+**[下载 Aether Chat 1.3.1 · Apple 芯片版 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.1/Aether-Chat-1.3.1-macOS-arm64.dmg)**　·　[校验值与发行说明](https://github.com/J-x-Z/aether-chat/releases/tag/v1.3.1)　·　[Fallenstar.Studio](https://fallenstar.studio/)
 
 需要 Apple 芯片、macOS 14 或更高版本，以及你自己的 OpenAI API 密钥和对应模型权限。界面为简体中文。此独立项目使用本地临时签名，尚未通过 Apple 公证，首次启动可能受到 macOS 限制。
 
@@ -15,12 +15,12 @@
 3. 点击右上角「设置 API 密钥」或按 `⌘,`。在系统安全输入框中粘贴密钥。勾选保存到这台 Mac 的钥匙串，或取消勾选以仅在本次运行时使用。请勿将密钥贴进聊天框。
 4. 选择「复核代码」「检查论证」或「验算结果」，填入材料后发送。点击回复旁的 token 数可查看输入、输出、缓存、推理用量，以及提交时的速率余量。赠送额度余额另见侧栏。
 
-从 1.2 升级时，1.3 使用独立的钥匙串条目。若启动后提示设置密钥，请重新输入。旧条目会保留。
+1.3 使用独立于 1.2 的钥匙串条目。更新临时签名的应用时，macOS 可能要求重新授权。已有对话保留，遇到早期版本的 Persistent 追问错误，更新后点击原消息旁的「重试」即可。
 
-下载后用终端计算 SHA-256，与[本版的 SHA256SUMS](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.0/SHA256SUMS) 比较。
+下载后用终端计算 SHA-256，与[本版的 SHA256SUMS](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.1/SHA256SUMS) 比较。
 
 ```sh
-shasum -a 256 "$HOME/Downloads/Aether-Chat-1.3.0-macOS-arm64.dmg"
+shasum -a 256 "$HOME/Downloads/Aether-Chat-1.3.1-macOS-arm64.dmg"
 ```
 
 ## 工具和附件

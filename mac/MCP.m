@@ -29,7 +29,7 @@ static NSArray *versions(void) {
     return @[@"2025-11-25",@"2025-06-18",@"2025-03-26",@"2024-11-05"];
 }
 static NSDictionary *identity(void) {
-    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.3.0",
+    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.3.1",
              @"title":@"Aether Chat · GPT-6.3 Astra"};
 }
 static NSDictionary *tool(NSString *name, NSString *description, NSDictionary *fields, NSArray *required, BOOL readOnly) {
@@ -244,6 +244,7 @@ static NSDictionary *limits(NSDictionary *turn) {
     if (_waiting[rid]!=job) return;
     NSDictionary *t=job.turn;
     int code=[t[@"status"] intValue];
+    if (code==12 && t[@"rejection"]) code=[t[@"rejection"] intValue];
     if (code==1 && monotone()<until) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             [self reply:job request:rid until:until];

@@ -22,6 +22,7 @@
     ACOutput *_current;
     NSMutableDictionary<NSNumber *,ACPermission *> *_permissions;
     BOOL _collectingTools;
+    NSArray<NSString *> *_toolNames;
 }
 - (instancetype)initWithApp:(ACApp)app keys:(KeyStore *)keys {
     if ((self = [super init])) {
@@ -95,6 +96,7 @@
     // any OAuth access token in a job file or WebKit state.
     NSArray *tools=ACList(body[@"tools"]);
     _collectingTools=tools.count>0;
+    _toolNames=[tools valueForKey:@"type"];
     for (NSDictionary *t in tools) if ([t[@"type"] isEqual:@"mcp"]) {
         NSMutableDictionary *params=body.mutableCopy;
         [params removeObjectsForKeys:@[@"input",@"previous_response_id"]];
@@ -223,8 +225,8 @@
     if (status==400 || status==424 || status==502) {
         NSDictionary *e=ACDict(ACDict(ACDecode(data))[@"error"]);
         NSString *param=ACText(e[@"param"]);
-        if ([param hasPrefix:@"tools"] || (status==424 && _current.request)) {
-            NSString *key=_current.request?@"client_mcp_failed":@"client_tool_failed";
+        NSString *key=(status==424 && _current.request)?@"client_mcp_failed":ACRejectionCode(param,_toolNames);
+        if (key) {
             data=ACJSON(@{@"error":@{@"code":key}}); status=400;
         }
     }

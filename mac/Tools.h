@@ -27,6 +27,7 @@
 
 BOOL ACIdentifier(id value, NSString *prefix);
 BOOL ACServerAddress(NSString *address);
+NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames);
 NSString *ACText(id value);
 NSArray *ACList(id value);
 NSDictionary *ACDict(id value);

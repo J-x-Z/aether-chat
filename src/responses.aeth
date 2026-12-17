@@ -6,7 +6,8 @@ use astra::{valid_job, PERSISTENT};
 use usage::{Counters, read_usage};
 use json::{JsonInput, JsonValue, json_get, json_kind, json_free, json_decode_bytes, JSON_ARRAY, JSON_OBJECT, JSON_MAX_BYTES};
 use wire::{lit, eq, field, number, view, append, assign};
-use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION, TOOL_ERROR, UPLOAD_ERROR, INDEX_ERROR, DISCONNECTED};
+use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION, TOOL_ERROR, UPLOAD_ERROR, INDEX_ERROR, DISCONNECTED,
+    DEADLINE_ERROR, EFFORT_ERROR, WEB_ERROR, IMAGE_ERROR, PYTHON_ERROR, SHELL_ERROR, SEARCH_ERROR, VIDEO_ERROR, SERVER_ERROR, DISCOVERY_ERROR, PREVIOUS_ERROR};
 
 extern "C" {
     fn mac_compact(data: *u8, n: u64, result: *u64) -> *u8;
@@ -31,6 +32,19 @@ pub fn stream_reset(s: *Stream) {
 fn failure(http: i32, error: *JsonValue) -> i32 {
     let code: Bytes = field(error, "code");
     let kind: Bytes = field(error, "type");
+    let param: Bytes = field(error, "param");
+    if eq(param, "reasoning.experimental.persistent") || eq(param, "reasoning.experimental.persistent.deadline") { return DEADLINE_ERROR; }
+    if eq(param, "reasoning.effort") { return EFFORT_ERROR; }
+    if eq(param, "previous_response_id") || eq(code, "previous_response_not_found") { return PREVIOUS_ERROR; }
+    if eq(code,"client_param_persistent") { return DEADLINE_ERROR; }
+    if eq(code,"client_param_web_search") { return WEB_ERROR; }
+    if eq(code,"client_param_image_generation") { return IMAGE_ERROR; }
+    if eq(code,"client_param_code_interpreter") { return PYTHON_ERROR; }
+    if eq(code,"client_param_shell") { return SHELL_ERROR; }
+    if eq(code,"client_param_file_search") { return SEARCH_ERROR; }
+    if eq(code,"client_param_video_read") { return VIDEO_ERROR; }
+    if eq(code,"client_param_mcp") { return SERVER_ERROR; }
+    if eq(code,"client_param_tool_search") { return DISCOVERY_ERROR; }
     if eq(code,"client_upload_failed") { return UPLOAD_ERROR; }
     if eq(code,"client_index_failed") { return INDEX_ERROR; }
     if eq(code,"client_mcp_failed") || eq(code,"mcp_connection_error") { return DISCONNECTED; }
