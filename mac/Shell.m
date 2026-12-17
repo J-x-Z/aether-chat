@@ -6,6 +6,7 @@
 #import "Transport.h"
 #import "Toolchain.h"
 #import "MCP.h"
+#import "Tools.h"
 
 static NSString *stringOf(const void *p, uint64_t n) {
     return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
@@ -26,7 +27,11 @@ static NSString *stringOf(const void *p, uint64_t n) {
 @property(nonatomic,strong) WKWebView *web;
 @property(nonatomic,strong) NSMenu *look;
 @property(nonatomic,strong) NSURL *page;
-@property(nonatomic) BOOL historyFailure;
+@property(nonatomic) BOOL historyFailure, locked, busy;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *,ACResources *> *contexts;
+@property(nonatomic,copy) NSDictionary *continuation;
+@property(nonatomic,copy) NSArray<NSDictionary *> *turns;
+@property(nonatomic,strong) NSNumber *visible;
 - (void)emit:(NSDictionary *)event;
 - (void)editKey:(id)sender;
 @end
@@ -95,7 +100,9 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
 - (void)search:(id)sender { if (!self.window.attachedSheet) [self emit:@{@"type":@"search"}]; }
 - (void)toggleSidebar:(id)sender { [self emit:@{@"type":@"sidebar"}]; }
 - (void)editKey:(id)sender {
+    if (self.busy) { mac_note("请等待当前提交结束后再更换密钥。");return; }
     [self.keys editInWindow:self.window onChange:^(NSString *note) {
+        [self.contexts removeAllObjects]; [self.transport clearPermissions];
         ac_refresh(self.app);
         [self emit:@{@"type":@"note",@"text":note}];
     }];
@@ -104,6 +111,7 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     [self menus];
     [self useAppearance:[NSUserDefaults.standardUserDefaults stringForKey:@"AetherAppearance"]];
     ACWarmCompiler();
+    self.contexts=[NSMutableDictionary new];
     self.keys = [KeyStore new];
     self.transport = [[Transport alloc] initWithApp:self.app keys:self.keys];
     self.historyFailure = !loadHistory(self.app);
@@ -152,12 +160,101 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
     [webView loadFileURL:self.page allowingReadAccessToURL:self.page.URLByDeletingLastPathComponent];
 }
+- (void)publish:(NSDictionary *)snapshot {
+    NSMutableDictionary *state=snapshot.mutableCopy;
+    NSDictionary *chat=ACDict(state[@"chat"]);
+    NSNumber *identifier=chat[@"id"]?:@0;
+    if ([state[@"sent"] boolValue] && self.visible.unsignedLongLongValue==0 && identifier.unsignedLongLongValue && self.contexts[@0]) {
+        self.contexts[identifier]=self.contexts[@0]; [self.contexts removeObjectForKey:@0];
+    }
+    self.visible=identifier;self.turns=ACList(chat[@"turns"]);
+    self.locked=[chat[@"working"] boolValue]; self.busy=[state[@"busy"] unsignedLongLongValue]!=0;
+    ACResources *resources=self.contexts[identifier];
+    state[@"resources"]=resources.summary?:@{};
+    state[@"gate"]=[self.transport permissionFor:identifier.unsignedLongLongValue].ticket?:@"";
+    [self emit:@{@"type":@"state",@"value":state}];
+}
+- (void)toolAction:(NSDictionary *)msg {
+    NSNumber *key=self.visible?:@0;
+    if (![msg[@"id"] isEqual:key]) return;
+    NSString *op=ACText(msg[@"op"]),*kind=ACText(msg[@"kind"]);
+    if ([op isEqual:@"result"]) {
+        if (![msg[@"turn"] isKindOfClass:NSNumber.class]||![msg[@"index"] isKindOfClass:NSNumber.class]) return;
+        NSUInteger n=[msg[@"turn"] unsignedIntegerValue], index=[msg[@"index"] unsignedIntegerValue];
+        if (n>=self.turns.count) return;
+        NSArray *cards=ACList(ACDecode([ACText(self.turns[n][@"details"]) dataUsingEncoding:NSUTF8StringEncoding]));
+        if (index>=cards.count) return;
+        NSDictionary *card=ACDict(cards[index]);
+        if ([card[@"kind"] isEqual:@"image"] && ([kind isEqual:@"preview"]||[kind isEqual:@"save"])) {
+            ACPresentArtifact(ACText(card[@"uuid"]),key.unsignedLongLongValue,self.window,^(NSDictionary *event){[self emit:event];},[kind isEqual:@"save"]);
+        } else if ([card[@"kind"] isEqual:@"link"] && [kind isEqual:@"open"]) {
+            NSURL *url=ACPublicLink(ACText(card[@"url"]));
+            if (url) [NSWorkspace.sharedWorkspace openURL:url];
+        } else if ([card[@"kind"] isEqual:@"download"] && [kind isEqual:@"download"]) {
+            [self.transport saveFile:card window:self.window];
+        } else if ([card[@"kind"] isEqual:@"approval"] && [kind isEqual:@"review"] && n+1==self.turns.count) {
+            ACPermission *gate=[self.transport permissionFor:key.unsignedLongLongValue];
+            if (!gate || ![card[@"ticket"] isEqual:gate.ticket]) { mac_note("授权已失效，请重新连接服务。");return; }
+            if (self.locked||self.busy||!self.keys.mode) { mac_note("请先检查密钥并等待当前提交完成。");return; }
+            [gate decideInWindow:self.window completion:^(NSDictionary *body,NSString *label){
+                if (!body) { mac_note(label.UTF8String);return; }
+                if (![self.visible isEqual:key] || self.locked || self.busy || !self.keys.mode ||
+                    [self.transport permissionFor:key.unsignedLongLongValue]!=gate) {
+                    mac_note("对话状态已改变，没有发送决定。");return;
+                }
+                NSString *effort=ACText(self.turns.lastObject[@"effort"]);
+                NSData *choose=ACJSON(@{@"action":@"effort",@"effort":effort});
+                ac_action(self.app,choose.bytes,choose.length);
+                self.continuation=body;
+                NSData *data=ACJSON(@{@"action":@"send",@"id":key,@"text":label,@"toolMask":@([self.turns.lastObject[@"toolMask"] unsignedIntegerValue] | 16)});
+                ac_action(self.app,data.bytes,data.length);
+                self.continuation=nil;
+            }];
+        }
+        return;
+    }
+    if (self.locked) { mac_note("请等本轮结束后再调整附件和服务。");return; }
+    ACResources *r=self.contexts[key];
+    if (!r) { r=[ACResources new];self.contexts[key]=r; }
+    if ([op isEqual:@"add"]) {
+        [r configure:kind inWindow:self.window changed:^(NSString *note){
+            if (!note && [kind isEqual:@"mcp"]) [self.transport forget:key.unsignedLongLongValue];
+            ac_refresh(self.app);
+            if (note) mac_note(note.UTF8String);
+        }];
+        return;
+    }
+    if ([op isEqual:@"docs"]) {
+        [self.transport forget:key.unsignedLongLongValue];
+        r.endpoint=@"https://developers.openai.com/mcp";r.accessToken=nil;r.deferred=YES;
+    } else if ([op isEqual:@"defer"]) r.deferred=[msg[@"value"] isEqual:@YES];
+    else if ([op isEqual:@"remove"]) {
+        if ([kind isEqual:@"mcp"]) { r.endpoint=nil;r.accessToken=nil;[self.transport forget:key.unsignedLongLongValue]; }
+        else if ([kind isEqual:@"store"]) r.vectorID=nil;
+        else for (ACFile *f in r.files.copy) if ([f.token isEqual:msg[@"token"]]) [r.files removeObject:f];
+    }
+    ac_refresh(self.app);
+}
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (!message.frameInfo.isMainFrame || ![message.body isKindOfClass:NSDictionary.class] ||
         ![message.frameInfo.request.URL.URLByStandardizingPath isEqual:self.page.URLByStandardizingPath]) return;
     NSDictionary *msg = message.body;
     NSString *action = msg[@"action"];
     if (![action isKindOfClass:NSString.class]) return;
+    if ([action isEqual:@"workspace"]) { [self toolAction:msg];return; }
+    if ([action isEqual:@"send"] || [action isEqual:@"retry"]) {
+        if (![msg[@"id"] isEqual:self.visible]) return;
+        ACResources *r=self.contexts[self.visible];
+        NSUInteger mask=[msg[@"toolMask"] isKindOfClass:NSNumber.class]?[msg[@"toolMask"] unsignedIntegerValue]&15:0;
+        NSString *problem=[r validateMask:mask];
+        if (problem) { mac_note(problem.UTF8String);return; }
+        if ([action isEqual:@"retry"] && ([self.turns.lastObject[@"toolMask"] unsignedIntegerValue]&16) && !r.hasResources) {
+            mac_note("原消息使用了附件或远程服务，请先重新添加，或作为新消息发送。");return;
+        }
+        NSMutableDictionary *request=msg.mutableCopy;
+        request[@"toolMask"]=@(mask | (r.hasResources?16:0));
+        msg=request;
+    }
     if ([action isEqual:@"sky"]) {
         // Only 512 bytes per keyframe. No chat state, text, or network access.
         NSNumber *at = msg[@"at"];
@@ -226,12 +323,24 @@ void mac_cancel_job(uint64_t i) { [activeTransport() cancelJob:i]; }
 void mac_snapshot(const void *data,uint64_t n) {
     if (ACBridge) return;
     NSDictionary *state = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:data length:n] options:0 error:nil];
-    if (state) [shell emit:@{@"type":@"state",@"value":state}];
+    if (state) [shell publish:state];
 }
 void mac_delta(uint64_t i,const void *data,uint64_t n) {
     if (ACBridge) return;
     [shell emit:@{@"type":@"delta",@"id":@(i),@"text":stringOf(data,n)}];
 }
 void mac_note(const char *text) { if (ACBridge) { ACBridge.note = @(text); return; } [shell emit:@{@"type":@"note",@"text":@(text)}]; }
-void mac_post(const void *data,uint64_t n) { [activeTransport() post:[NSData dataWithBytes:data length:n]]; }
+void mac_post(uint64_t i,const void *data,uint64_t n) {
+    [activeTransport() post:[NSData dataWithBytes:data length:n] chat:i resources:shell.contexts[@(i)] continuation:shell.continuation];
+}
+const void *mac_compact(const void *p,uint64_t n,uint64_t *length) {
+    static NSData *frame;
+    frame=[activeTransport() compact:[NSData dataWithBytesNoCopy:(void *)p length:n freeWhenDone:NO]];
+    *length=frame.length;return frame.bytes;
+}
+void mac_forget(uint64_t i) {
+    [shell.contexts removeObjectForKey:@(i)];
+    [shell.transport forget:i];
+    ACRemoveArtifacts(i);
+}
 void mac_stop(void) { [activeTransport() stop]; }

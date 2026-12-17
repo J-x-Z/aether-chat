@@ -3,11 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>Aether Chat</title>
 <link rel="stylesheet" href="chat.css">
+<link rel="stylesheet" href="tools.css">
 <script defer src="format.js"></script>
 <script defer src="chat.js"></script>
+<script defer src="tools.js"></script>
 <script defer src="sky.js"></script>
 </head>
 <body>
@@ -48,11 +50,14 @@
       <div id="composeArea">
         <button id="jump" class="icon-button" hidden aria-label="回到最新消息" title="回到最新消息"><span data-icon="down"></span></button>
         <div id="compose">
+          <div id="attachments" hidden></div>
           <textarea id="prompt" rows="1" placeholder="输入问题，或粘贴一段内容…" aria-label="消息" spellcheck="false" autocomplete="off" maxlength="131072"></textarea>
           <div id="tools">
+            <button id="attach" title="添加附件" aria-label="添加附件" aria-haspopup="menu" aria-expanded="false"><span data-icon="clip"></span></button>
             <button id="choose" aria-haspopup="menu" aria-expanded="false" title="GPT-6.3 Astra · 切换推理强度">
               <span data-icon="spark"></span><span id="modelLabel">GPT-6.3 Astra</span><i class="divider"></i><span id="effortLabel">Persistent</span><span data-icon="chevron"></span>
             </button>
+            <button id="toolSelect" title="管理当前对话的工具" aria-label="工具" aria-haspopup="dialog"><span data-icon="sliders"></span><span>工具</span><span id="toolCount"></span></button>
             <button id="skill" title="为本条消息选择技能" aria-label="选择技能" aria-haspopup="menu" aria-expanded="false"><span data-icon="layers"></span><span id="skillLabel">技能</span><span data-icon="chevron"></span></button>
             <button id="returnBusy" hidden>查看正在生成的回复</button>
             <button id="send" disabled title="发送　↵" aria-label="发送"><span data-icon="up"></span></button>
@@ -69,6 +74,14 @@
     <footer><span id="modeNote" title="Persistent 会在 OpenAI 端保存本次响应，方便退出后取回。可能消耗更多额度。">后台最长 24 小时 · 云端保存本次响应</span><i class="divider" id="noteDivider"></i><span data-icon="enter"></span>发送<span class="sep">·</span><span class="shift">Shift</span><span data-icon="enter"></span>换行</footer>
   </main>
 </div>
+<dialog id="toolPanel" aria-labelledby="toolTitle">
+  <div class="tool-heading">
+    <div><h2 id="toolTitle">工具</h2><span>当前对话</span></div>
+    <button id="toolDone" aria-label="关闭工具面板"><span data-icon="cross"></span></button>
+  </div>
+  <div id="toolOptions"></div>
+  <div class="tool-caption">Astra 按需调用，工具可能另行计费。设置仅应用于当前对话。</div>
+</dialog>
 <div id="menu" role="menu" hidden></div>
 <dialog id="dialog" aria-labelledby="dialogTitle">
   <form id="form">

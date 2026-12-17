@@ -30,5 +30,7 @@ void mac_delta(uint64_t, const void *, uint64_t);
 void mac_note(const char *);
 int32_t mac_save(uint64_t, const void *, uint64_t);
 int32_t mac_delete(uint64_t);
-void mac_post(const void *, uint64_t);
+void mac_post(uint64_t, const void *, uint64_t);
 void mac_stop(void);
+const void *mac_compact(const void *,uint64_t,uint64_t *);
+void mac_forget(uint64_t id);

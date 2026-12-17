@@ -42,5 +42,7 @@ int32_t mac_delete(uint64_t i) {
     if (ACBridge) return 1;
     if (!directory) return 0;
     NSError *error = nil;
-    return [NSFileManager.defaultManager removeItemAtURL:fileFor(i) error:&error] || error.code == NSFileNoSuchFileError;
+    BOOL ok=[NSFileManager.defaultManager removeItemAtURL:fileFor(i) error:&error] || error.code == NSFileNoSuchFileError;
+    if (ok) mac_forget(i);
+    return ok;
 }

@@ -7,6 +7,7 @@ use json::{JsonInput, JsonValue, json_decode_bytes, json_free, JSON_MAX_BYTES};
 use vec::{Vec, vec_new, vec_free, vec_push};
 use bytes::Bytes;
 use sky::sample_sky;
+use tools::allowed;
 use guidance::{guidance, cocoa_selected};
 use usage::{Counters, read_limits};
 use astra::{level, effort_name, PERSISTENT};
@@ -23,7 +24,7 @@ extern "C" {
     fn mac_note(text: *u8);
     fn mac_save(id: u64, data: *u8, len: u64) -> i32;
     fn mac_delete(id: u64) -> i32;
-    fn mac_post(data: *u8, len: u64);
+    fn mac_post(id: u64, data: *u8, len: u64);
     fn mac_stop();
 }
 struct App {
@@ -134,9 +135,11 @@ fn finish(app: *App, status: i32) {
 
 // Build the request and reserve storage before committing the user's message.
 // A retry only replaces the last incomplete turn, never a successful answer.
-fn submit(app: *App, c: *Chat, q: Bytes, retry: bool, body: *Writer) -> i32 {
+fn submit(app: *App, c: *Chat, q: Bytes, retry: bool, flags: u64, body: *Writer) -> i32 {
     let t: *Turn = turn_new(q, app.effort);
     if t == 0 as *Turn { return MEMORY; }
+    t.tools = flags;
+    t.tools_set = true;
     make_request(body, c, t, retry);
     if !body.ok { free_turn(t); return MEMORY; }
     if body.buf.len > 4194304 || c.turns.len >= 4096 {
@@ -158,10 +161,11 @@ fn submit(app: *App, c: *Chat, q: Bytes, retry: bool, body: *Writer) -> i32 {
     app.active = c;
     persist(c);
     render(app, !retry);
-    mac_post(body.buf.data, body.buf.len);
+    mac_post(c.id, body.buf.data, body.buf.len);
     PENDING
 }
-fn send(app: *App, text: Bytes, retry: bool) {
+fn send(app: *App, text: Bytes, retry: bool, flags: u64) {
+    if !allowed(flags) { mac_note("代码解释器和托管 Shell 只能选择一项。"); return; }
     if app.active != 0 as *Chat { mac_note("请先等待当前回复，或停止生成。"); return; }
     if mac_key_mode() == 0 { mac_edit_key(); return; }
     let mut q: Bytes = text;
@@ -179,7 +183,7 @@ fn send(app: *App, text: Bytes, retry: bool) {
     if fresh { c = chat_new(new_id(app)); }
     if c == 0 as *Chat { mac_note(explanation(MEMORY)); return; }
     let mut body: Writer = writer();
-    let result: i32 = submit(app, c, q, retry, &mut body as *Writer);
+    let result: i32 = submit(app, c, q, retry, flags, &mut body as *Writer);
     release(&mut body as *Writer);
     if result != PENDING {
         if fresh { free_chat(c); }
@@ -201,14 +205,14 @@ fn command(app: *App, v: *JsonValue) {
         if t.status != PENDING || t.cancelling { return; }
         if t.effort == PERSISTENT {
             t.cancelling = true;
-            if t.job.len > 0 { mac_cancel_job(c.id); }
+            mac_cancel_job(c.id);
             render(app, false);
         } else if app.active == c { mac_stop(); finish(app, STOPPED); }
     } else if eq(action, "send") || eq(action, "retry") {
         let id: u64 = number(v, "id");
         if app.selected == 0 as *Chat && id != 0 { return; }
         if app.selected != 0 as *Chat && app.selected.id != id { return; }
-        send(app, field(v, "text"), eq(action, "retry"));
+        send(app, field(v, "text"), eq(action, "retry"), number(v,"toolMask"));
     } else {
         let c: *Chat = find_chat(app, number(v, "id"));
         if c == 0 as *Chat { return; }
@@ -276,7 +280,8 @@ pub fn ac_chunk(app: *App, data: *u8, n: u64) -> i32 {
 pub fn ac_end(app: *App, http: i32, data: *u8, n: u64) {
     if app.active == 0 as *Chat { return; }
     let t: *Turn = latest(app.active);
-    if http == -1 { finish(app, OFFLINE); }
+    if http == -5 { finish(app, STOPPED); }
+    else if http == -1 { finish(app, OFFLINE); }
     else if http == -2 { finish(app, TIMEOUT); }
     else if http == -3 { finish(app, TOO_LARGE); }
     else if http == -4 { finish(app, BROKEN); }

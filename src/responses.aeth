@@ -6,8 +6,15 @@ use astra::{valid_job, PERSISTENT};
 use usage::{Counters, read_usage};
 use json::{JsonInput, JsonValue, json_get, json_kind, json_free, json_decode_bytes, JSON_ARRAY, JSON_OBJECT, JSON_MAX_BYTES};
 use wire::{lit, eq, field, number, view, append, assign};
-use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION};
+use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION, TOOL_ERROR, UPLOAD_ERROR, INDEX_ERROR, DISCONNECTED};
 
+extern "C" {
+    fn mac_compact(data: *u8, n: u64, result: *u64) -> *u8;
+}
+fn packet_limit(t: *Turn) -> u64 {
+    if t.tools != 0 { return 67108864; }
+    JSON_MAX_BYTES
+}
 pub struct Stream {
     line: Vec<u8>, frame: Vec<u8>, cr: bool, first: bool, commentary: bool
 }
@@ -24,6 +31,11 @@ pub fn stream_reset(s: *Stream) {
 fn failure(http: i32, error: *JsonValue) -> i32 {
     let code: Bytes = field(error, "code");
     let kind: Bytes = field(error, "type");
+    if eq(code,"client_upload_failed") { return UPLOAD_ERROR; }
+    if eq(code,"client_index_failed") { return INDEX_ERROR; }
+    if eq(code,"client_mcp_failed") || eq(code,"mcp_connection_error") { return DISCONNECTED; }
+    if eq(code,"mutually_exclusive_parameters") || eq(code,"tool_not_supported") ||
+       eq(code,"unsupported_tool") || eq(code,"client_tool_failed") { return TOOL_ERROR; }
     if http == 401 || eq(code, "invalid_api_key") { return NO_KEY; }
     if eq(code, "insufficient_quota") || eq(kind, "insufficient_quota") ||
        eq(code, "billing_hard_limit_reached") || eq(code, "billing_not_active") { return QUOTA; }
@@ -88,6 +100,8 @@ fn finish_response(t: *Turn, response: *JsonValue, expected: Bytes) -> i32 {
             return PENDING;
         }
     }
+    let details: Bytes = field(response, "ac_details");
+    if details.len > 0 && details.len <= 262144 && !assign(&mut t.details as *Vec<u8>, details) { return MEMORY; }
     read_usage(&mut t.meter as *Counters, json_get(response, "usage"));
     if eq(status,"cancelled") || eq(status,"canceled") { return STOPPED; }
     let error: *JsonValue = json_get(response, "error");
@@ -106,7 +120,11 @@ fn finish_response(t: *Turn, response: *JsonValue, expected: Bytes) -> i32 {
         return TRUNCATED;
     }
     if !eq(expected, "response.completed") && !eq(status, "completed") { return BAD_DATA; }
-    if t.answer.len == 0 { return NO_TEXT; }
+    if t.answer.len == 0 {
+        let fallback: Bytes = field(response, "ac_summary");
+        if fallback.len == 0 || fallback.len > 2048 { return NO_TEXT; }
+        if !assign(&mut t.answer as *Vec<u8>, fallback) { return MEMORY; }
+    }
     COMPLETE
 }
 fn event(s: *Stream, t: *Turn, v: *JsonValue) -> i32 {
@@ -141,7 +159,13 @@ fn dispatch_frame(s: *Stream, t: *Turn) -> i32 {
     s.frame.len = 0;
     if b.len == 0 { return PENDING; }
     if eq(b, "[DONE]") { return BROKEN; }
-    let d: JsonInput = json_decode_bytes(b.data, b.len);
+    // Drop large hosted tool payloads before they reach the history parser.
+    // The host owns this buffer until the next frame.
+    let mut length: u64 = b.len;
+    let mut bytes: *u8 = b.data;
+    if t.tools != 0 { bytes = mac_compact(b.data, b.len, &mut length as *u64); }
+    if length == 0 { return PENDING; }
+    let d: JsonInput = json_decode_bytes(bytes, length);
     if d.code != 0 { return BAD_DATA; }
     let r: i32 = event(s, t, d.doc.root);
     json_free(d.doc);
@@ -164,7 +188,7 @@ fn end_line(s: *Stream, t: *Turn) -> i32 {
     let mut start: u64 = 5;
     if line.len > 5 && line.data[5] == 32 { start += 1; }
     let frame: *Vec<u8> = &mut s.frame as *Vec<u8>;
-    if frame.len + line.len - start > JSON_MAX_BYTES { return TOO_LARGE; }
+    if frame.len + line.len - start > packet_limit(t) { return TOO_LARGE; }
     if frame.len > 0 && !vec_push(frame, 10 as u8) { return MEMORY; }
     if !append(frame, Bytes { data: line.data + start, len: line.len - start }) { return MEMORY; }
     PENDING
@@ -180,7 +204,7 @@ pub fn feed(s: *Stream, t: *Turn, data: *u8, n: u64) -> i32 {
             let r: i32 = end_line(s, t);
             if r != PENDING { return r; }
         } else {
-            if s.line.len >= JSON_MAX_BYTES { return TOO_LARGE; }
+            if s.line.len >= packet_limit(t) { return TOO_LARGE; }
             if !vec_push(&mut s.line as *Vec<u8>, c) { return MEMORY; }
         }
     }

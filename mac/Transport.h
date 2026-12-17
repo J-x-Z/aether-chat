@@ -1,9 +1,14 @@
 #import <Foundation/Foundation.h>
 #import "Aether.h"
-@class KeyStore;
+@class KeyStore, ACResources, ACPermission, NSWindow;
 @interface Transport : NSObject <NSURLSessionDataDelegate>
 - (instancetype)initWithApp:(ACApp)app keys:(KeyStore *)keys;
-- (void)post:(NSData *)body;
+- (void)post:(NSData *)body chat:(uint64_t)chat resources:(ACResources *)resources continuation:(NSDictionary *)continuation;
+- (NSData *)compact:(NSData *)frame;
+- (ACPermission *)permissionFor:(uint64_t)chat;
+- (void)forget:(uint64_t)chat;
+- (void)saveFile:(NSDictionary *)file window:(NSWindow *)window;
+- (void)clearPermissions;
 - (void)stop;
 - (void)watch:(uint64_t)chat response:(NSString *)responseID;
 - (void)cancelJob:(uint64_t)chat;

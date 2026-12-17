@@ -1,6 +1,15 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const paths = {
+    sliders:"M4 6h8m5 0h3M4 12h3m5 0h8M4 18h9m5 0h2M17 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM12 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM18 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z",
+    clip:"m19 11-8.1 8.1a5.25 5.25 0 0 1-7.4-7.4l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a2.1 2.1 0 0 1-3-3l8-8",
+    cross:"m6 6 12 12M6 18 18 6",
+    globe:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Zm-20 0h20M12 2c6 6 6 14 0 20-6-6-6-14 0-20Z",
+    picture:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 17l6-6 6 6m-2-2 3-3 5 5M17 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
+    document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4",
+    terminal:"M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
+    video:"M3 5h13v14H3zM16 10l5-3v10l-5-3Z",
+    connect:"M12 5v5m0 0H5v4m7-4h7v4M9 2h6v4H9zM2 15h6v6H2zM16 15h6v6h-6z",
     layers:"m3 8 9-5 9 5-9 5-9-5Zm0 4.5 9 5 9-5m-18 4.5 9 5 9-5",
     star:"M15 2.7c.8 5.1 1.6 5.9 6.5 6.6-4.9.8-5.7 1.6-6.5 6.5-.8-4.9-1.6-5.7-6.5-6.5C13.4 8.6 14.2 7.8 15 2.7ZM9 14l-6 6m9-4-4 5M7 12l-4 3",
     plus:"M12 5v14M5 12h14",
@@ -76,6 +85,7 @@ function closeMenu() {
     menu.hidden=true; menuAnchor=null;
     $("choose").setAttribute("aria-expanded","false");
     $("skill").setAttribute("aria-expanded","false");
+    $("attach").setAttribute("aria-expanded","false");
 }
 function openMenu(anchor,cls,items) {
     if (!menu.hidden && menuAnchor===anchor) { closeMenu(); return; }
@@ -275,13 +285,14 @@ function turnView(turn,last,index) {
         answer.append(streamingNode);
     } else if (turn.a) answer.append(markdown(turn.a));
     if (turn.a || pending) section.append(answer);
+    if(!pending) renderResults(turn,index,section,answer,last);
     if(turn.note) {
         const note=el("div","warning");
         note.append(el("span","",turn.note));
         if (last) {
             if(turn.status===7||turn.status===19) note.append(button("更新密钥","key",()=>post("key")));
             if(turn.status===9||turn.status===20) note.append(button("查看用量","chart",()=>post("usage")));
-            note.append(button("重试","retry",()=>post("retry",{id:selected()})));
+            note.append(button("重试","retry",()=>post("retry",{id:selected(),toolMask:toolMask()})));
         }
         section.append(note);
     }
@@ -342,6 +353,7 @@ function render(state) {
     for(const key of drafts.keys()) if(key && !state.chats.some(c=>c.id===key)) drafts.delete(key);
     if(changed || state.sent) expandedUsage.clear();
     current=state;
+    updateTools(prev,state);
     $("layout").classList.toggle("talking",!!id);
     $("intro").hidden=$("prompts").hidden=!!id;
     scrollView.hidden=!id;
@@ -373,12 +385,12 @@ function delta(event) {
     });
 }
 function newChat() {
-    if(dialog.open) return;
+    if(dialog.open||$("toolPanel").open) return;
     closeMenu(); $("search").value="";
     post("new"); input.focus();
 }
 function openSearch() {
-    if(dialog.open) return;
+    if(dialog.open||$("toolPanel").open) return;
     closeMenu(); $("layout").classList.remove("fold"); $("search").focus(); $("search").select();
 }
 function toggleSidebar() {
@@ -387,6 +399,7 @@ function toggleSidebar() {
 window.receive=event=>{
     switch(event.type) {
         case "state":render(event.value);break;
+        case "picture":acceptPicture(event);break;
         case "sky":window.quantumFrame?.(event);break;
         case "delta":delta(event);break;
         case "note":note(event.text);break;
@@ -397,7 +410,7 @@ window.receive=event=>{
 };
 function submit() {
     const text=input.value.trim();
-    if(text.replace(cocoaPrefix,"").trim() && !current.busy && !generating()) post("send",{text,id:selected()});
+    if(text.replace(cocoaPrefix,"").trim() && !current.busy && !generating()) post("send",{text,id:selected(),toolMask:toolMask()});
 }
 $("new").onclick=newChat;
 $("toggle").onclick=toggleSidebar;
@@ -445,4 +458,4 @@ document.addEventListener("keydown",e=>{
     }
 });
 window.addEventListener("resize",()=>{closeMenu();resizeInput();});
-post("ready");
+// tools.js installs the attachment and result handlers before the first snapshot.

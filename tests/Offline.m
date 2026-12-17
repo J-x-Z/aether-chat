@@ -33,7 +33,8 @@ int32_t mac_save(uint64_t i, const void *p, uint64_t n) {
     saved = [NSData dataWithBytes:p length:n]; return 1;
 }
 int32_t mac_delete(uint64_t i) { return 1; }
-void mac_post(const void *p, uint64_t n) { body = json(p,n); posts++; }
+const void *mac_compact(const void *data,uint64_t n,uint64_t *length) { *length=n;return data; }
+void mac_post(uint64_t id,const void *p, uint64_t n) { body = json(p,n); posts++; }
 void mac_stop(void) { stops++; }
 static void act(NSDictionary *action) {
     NSData *d = [NSJSONSerialization dataWithJSONObject:action options:0 error:nil];
@@ -208,6 +209,18 @@ int32_t mac_run(ACApp handle) {
         puts("PASS  Per-turn Cocoa-Way opt-in and automatic reset");
         puts("PASS  Shared AetherLang coding and simulated quantum guidance, per-turn usage, explicit zeros, POST rate snapshots, persistence and retry isolation");
         puts("PASS  AetherLang: six Astra modes, UTF-8 SSE, history, context, errors, retry, background resume and cancellation");
+        act(@{@"action":@"new"});
+        int countBefore=posts;
+        act(@{@"action":@"send",@"id":@0,@"text":@"bad",@"toolMask":@6});
+        assert(posts==countBefore);
+        act(@{@"action":@"send",@"id":@0,@"text":@"inspect",@"toolMask":@11});
+        NSArray *expected=@[@"clock",@"web_search",@"code_interpreter",@"image_generation"];
+        assert([[body[@"tools"] valueForKey:@"type"] isEqual:expected]);
+        assert(!body[@"reasoning"][@"effort"] && [body[@"background"] boolValue]);
+        end(200,@"{\"id\":\"resp_img\",\"status\":\"completed\",\"ac_details\":\"[{\\\"kind\\\":\\\"image\\\"}]\",\"ac_summary\":\"已生成图片。\",\"output\":[]}");
+        status(0);assert([last()[@"details"] containsString:@"image"] && [last()[@"a"] isEqual:@"已生成图片。"]);
+        assert([json(saved.bytes,saved.length)[@"turns"][0][@"toolMask"] isEqual:@11]);
+        puts("PASS  Clock and optional tools coexist; mutually exclusive environments, attachment-only output and serialized tool state");
     }
     return 0;
 }

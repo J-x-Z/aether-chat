@@ -2,6 +2,7 @@
 #import "Toolchain.h"
 #import "KeyStore.h"
 #import "Transport.h"
+#import "Tools.h"
 #import <Security/Security.h>
 #include <sys/stat.h>
 #include <signal.h>
@@ -28,7 +29,7 @@ static NSArray *versions(void) {
     return @[@"2025-11-25",@"2025-06-18",@"2025-03-26",@"2024-11-05"];
 }
 static NSDictionary *identity(void) {
-    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.2.0",
+    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.3.0",
              @"title":@"Aether Chat · GPT-6.3 Astra"};
 }
 static NSDictionary *tool(NSString *name, NSString *description, NSDictionary *fields, NSArray *required, BOOL readOnly) {
@@ -46,6 +47,9 @@ static NSArray *catalog(void) {
              @{@"check_updates":@{@"type":@"boolean",@"default":@YES,@"description":@"查询 GitHub Releases，false 时仅在本机检查。"}},@[],YES),
         tool(@"astra_review",@"用户需要 Aether Chat 或 Astra 独立复核、验算或编程时使用。只把 prompt 发送到 OpenAI GPT-6.3 Astra，使用用户 API 额度。请勿传入密钥。默认 Persistent，OpenAI 保存后台响应，最长 24 小时。返回 pending 时继续用 astra_status 取回结果，不要重复提交。",
              @{@"prompt":@{@"type":@"string",@"minLength":@1,@"maxLength":@131072,@"description":@"任务和需要复核的材料。不会自动读取文件、目录或聊天记录。"},
+               @"tools":@{@"type":@"array",@"uniqueItems":@YES,@"maxItems":@3,
+                  @"items":@{@"type":@"string",@"enum":@[@"web_search",@"code_interpreter",@"shell",@"image_generation"]},
+                  @"description":@"仅按需指定，默认不附加工具。代码解释器和托管 Shell 互斥，工具可能单独计费。"},
                @"effort":@{@"type":@"string",@"enum":levels(),@"default":@"persistent"},@"wait_seconds":wait},@[@"prompt"],NO),
         tool(@"astra_status",@"用 job_id 取回 Astra 的进度、最终答复、token 用量及提交时速率余量。仅查询，绝不重复提交。",
              @{@"job_id":ticket,@"wait_seconds":wait},@[@"job_id"],YES),
@@ -255,6 +259,19 @@ static NSDictionary *limits(NSDictionary *turn) {
             @"在本次 MCP 会话继续用同一 job_id 调用 astra_status。请勿重复提交。";
     }
     if ([t[@"a"] length]) answer[@"answer"]=t[@"a"];
+    NSArray *details=ACList(ACDecode([ACText(t[@"details"]) dataUsingEncoding:NSUTF8StringEncoding]));
+    if (details.count) {
+        NSMutableArray *results=[NSMutableArray new];
+        for (NSDictionary *entry in details) {
+            if ([entry[@"kind"] isEqual:@"image"]) {
+                NSString *uuid=ACText(entry[@"uuid"]);
+                if (![[[NSUUID alloc] initWithUUIDString:uuid].UUIDString isEqual:uuid]) continue;
+                [results addObject:@{@"kind":@"image",@"local_file":[NSString stringWithFormat:
+                    @"~/Library/Application Support/Aether Chat/Generated/%@/%@.png",job.chat,uuid]}];
+            } else if (![entry[@"kind"] isEqual:@"approval"]) [results addObject:entry];
+        }
+        answer[@"tool_results"]=results;
+    }
     if (code>=2) answer[@"message"]=@(ac_explanation(code));
     if (usage(t).count) answer[@"usage"]=usage(t);
     if (limits(t).count) answer[@"rate_limits_at_submit"]=limits(t);
@@ -286,13 +303,22 @@ static NSDictionary *limits(NSDictionary *turn) {
         NSString *prompt=args[@"prompt"], *level=args[@"effort"]?:@"persistent";
         if (!string(prompt) || ![prompt stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length ||
             prompt.length>131072 || ![levels() containsObject:level]) { rpcError(rid,-32602,@"Expected a nonempty prompt and an available Astra mode"); return; }
+        NSDictionary *allowed=@{@"web_search":@1,@"code_interpreter":@2,@"shell":@4,@"image_generation":@8};
+        NSArray *requested=args[@"tools"]?:@[];
+        if (![requested isKindOfClass:NSArray.class] || requested.count>3) { rpcError(rid,-32602,@"Invalid tools");return; }
+        NSUInteger mask=0;
+        for (id field in requested) {
+            if (!string(field)||!allowed[field] || (mask&[allowed[field] unsignedIntegerValue])) { rpcError(rid,-32602,@"Unknown or duplicate tool");return; }
+            mask|=[allowed[field] unsignedIntegerValue];
+        }
+        if ((mask&6)==6) { rpcError(rid,-32602,@"Choose code_interpreter or hosted shell");return; }
         if (_posting) { failure(rid,@"前一条请求正在提交或流式生成，请稍后再发。本条未提交。"); return; }
         if (![self prepare]) { failure(rid,noKey); return; }
         job=[ACTicket new]; job.uuid=NSUUID.UUID.UUIDString.lowercaseString;
         self.note=nil; _posting=YES; _starting=job;
         [self act:@{@"action":@"new"}];
         [self act:@{@"action":@"effort",@"effort":level}];
-        [self act:@{@"action":@"send",@"id":@0,@"text":prompt}];
+        [self act:@{@"action":@"send",@"id":@0,@"text":prompt,@"toolMask":@(mask)}];
         if (!job.chat) { _posting=NO; _starting=nil; failure(rid,self.note?:@"未能创建请求。"); return; }
         if (!wait) seconds=[level isEqual:@"persistent"]?5:25;
     } else {

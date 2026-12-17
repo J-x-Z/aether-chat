@@ -42,6 +42,13 @@ for bad in ({"prompt":""},{"prompt":"x","effort":"ultra"},{"prompt":"x","wait_se
 assert call("astra_status",job_id='../bad')['error']['code']==-32602
 for e in ('low','medium','high','xhigh','max'):
     check(call('astra_review',prompt='仅测试',effort=e,wait_seconds=3)['result']['structuredContent'])
+for tools in (["code_interpreter","shell"], ["web_search","web_search"], ["local_shell"], ["mcp"], [False], "shell"):
+    assert call("astra_review",prompt="Offline tools",effort="low",tools=tools)['error']['code']==-32602
+for mode in ('shell','code_interpreter'):
+    resp=call('astra_review',prompt='Offline tools',tools=['web_search',mode,'image_generation'],effort='low',wait_seconds=4)['result']['structuredContent']
+    assert resp['status']=='completed' and '323' in resp['answer'] and 'javascript:' not in str(resp)
+    assert {d['kind'] for d in resp['tool_results']}=={'used','link','code','download'}
+    assert resp['usage']['total_tokens']==1065
 q="PRIVATE-PROMPT-DO-NOT-PERSIST"
 pending=call('astra_review',prompt=q,wait_seconds=1)['result']['structuredContent']
 assert pending['status']=='pending' and pending['effort']=='persistent' and pending['resumable']

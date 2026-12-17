@@ -35,6 +35,10 @@ pub const PERMISSION: i32 = 19;
 pub const UNKNOWN_JOB: i32 = 20;
 pub const LOST_JOB: i32 = 21;
 
+pub const TOOL_ERROR: i32 = 22;
+pub const UPLOAD_ERROR: i32 = 23;
+pub const INDEX_ERROR: i32 = 24;
+pub const DISCONNECTED: i32 = 25;
 pub fn explanation(code: i32) -> *u8 {
     if code == PENDING || code == COMPLETE { return ""; }
     if code == STOPPED { return "已停止生成"; }
@@ -57,12 +61,16 @@ pub fn explanation(code: i32) -> *u8 {
     if code == PERMISSION { return "当前项目没有访问权限。请检查密钥权限。"; }
     if code == UNKNOWN_JOB { return "未能确认后台任务是否已提交。请先查看用量，重新发送可能重复计费。"; }
     if code == LOST_JOB { return "无法取回后台任务。请确认密钥属于原项目，或检查回复是否已过期。"; }
+    if code == TOOL_ERROR { return "当前项目、模式或所选工具组合不受支持。请在「工具」中调整后重试。"; }
+    if code == UPLOAD_ERROR { return "附件未能上传，未提交模型请求。请检查文件类型、大小或文件权限。"; }
+    if code == INDEX_ERROR { return "文件检索索引尚未就绪，未提交模型请求。请检查文档格式或稍后再试。"; }
+    if code == DISCONNECTED { return "无法连接远程 MCP。请检查服务地址和访问令牌。"; }
     "请求未完成，请重试。"
 }
 
 pub struct Turn {
     prompt: Vec<u8>, answer: Vec<u8>, effort: i32, status: i32,
-    meter: Counters, phased: bool,
+    meter: Counters, phased: bool, tools: u64, tools_set: bool, details: Vec<u8>,
     job: Vec<u8>, cancelling: bool, poll_error: bool
 }
 pub struct Chat {
@@ -74,6 +82,7 @@ pub fn free_turn(t: *Turn) {
     vec_free(&mut t.prompt as *Vec<u8>);
     vec_free(&mut t.answer as *Vec<u8>);
     vec_free(&mut t.job as *Vec<u8>);
+    vec_free(&mut t.details as *Vec<u8>);
     free(t as *void);
 }
 pub fn turn_new(prompt: Bytes, effort: i32) -> *Turn {
@@ -111,6 +120,8 @@ pub fn write_turn(w: *Writer, t: *Turn, ui: bool) {
     if t.cancelling && ui { raw(w, ",\"cancelling\":true"); }
     if t.poll_error && ui { raw(w, ",\"pollError\":true"); }
     raw(w, ",\"status\":"); uint(w, t.status as u64);
+    if t.tools_set { raw(w, ",\"toolMask\":"); uint(w, t.tools); }
+    if t.details.len > 0 { raw(w, ",\"details\":"); quote(w, view(&mut t.details as *Vec<u8>)); }
     write_usage(w, &mut t.meter as *Counters);
     if t.phased { raw(w, ",\"phased\":true"); }
     if ui && t.status >= STOPPED {
@@ -153,7 +164,7 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
             free_turn(t); return false;
         }
         let code: u64 = number(p, "status");
-        if code > LOST_JOB as u64 { return false; }
+        if code > DISCONNECTED as u64 { return false; }
         t.status = code as i32;
         // The final persistent turn can be polled again after a restart.
         if t.status == PENDING && t.effort == PERSISTENT && p.next == 0 as *JsonValue {
@@ -162,6 +173,10 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
                 if !assign(&mut t.job as *Vec<u8>, id) { return false; }
             } else { t.status = UNKNOWN_JOB; }
         } else if t.status == PENDING || (t.status == COMPLETE && t.answer.len == 0) { t.status = BROKEN; }
+        t.tools = number(p,"toolMask");
+        t.tools_set = json_get(p,"toolMask") != 0 as *JsonValue;
+        let details: Bytes = field(p,"details");
+        if details.len > 0 && details.len <= 262144 && !assign(&mut t.details as *Vec<u8>, details) { return false; }
         restore_usage(&mut t.meter as *Counters, p);
         t.phased = json_kind(json_get(p, "phased")) == JSON_TRUE;
         p = p.next;
@@ -171,7 +186,7 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
 
 // Replay only complete exchanges. Pending, stopped and failed turns stay visible locally.
 pub fn make_request(w: *Writer, c: *Chat, next: *Turn, retry: bool) {
-    settings(w, next.effort);
+    settings(w, next.effort, next.tools);
     instructions(w, view(&mut next.prompt as *Vec<u8>));
     raw(w, ",\"input\":[");
     let mut count: u64 = c.turns.len;

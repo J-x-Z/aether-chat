@@ -2,7 +2,7 @@
 
 一款用 [AetherLang](https://github.com/J-x-Z/AetherLang) 编写的 macOS 客户端。适合把代码、推导或实验结果交给 GPT-6.3 Astra 做一次独立复核。
 
-**[下载 Aether Chat 1.2.0 · Apple 芯片版 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.2.0/Aether-Chat-1.2.0-macOS-arm64.dmg)**　·　[校验值与发行说明](https://github.com/J-x-Z/aether-chat/releases/tag/v1.2.0)　·　[Fallenstar.Studio](https://fallenstar.studio/)
+**[下载 Aether Chat 1.3.0 · Apple 芯片版 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.0/Aether-Chat-1.3.0-macOS-arm64.dmg)**　·　[校验值与发行说明](https://github.com/J-x-Z/aether-chat/releases/tag/v1.3.0)　·　[Fallenstar.Studio](https://fallenstar.studio/)
 
 需要 Apple 芯片、macOS 14 或更高版本，以及你自己的 OpenAI API 密钥和对应模型权限。界面为简体中文。此独立项目使用本地临时签名，尚未通过 Apple 公证，首次启动可能受到 macOS 限制。
 
@@ -15,17 +15,39 @@
 3. 点击右上角「设置 API 密钥」或按 `⌘,`。在系统安全输入框中粘贴密钥。勾选保存到这台 Mac 的钥匙串，或取消勾选以仅在本次运行时使用。请勿将密钥贴进聊天框。
 4. 选择「复核代码」「检查论证」或「验算结果」，填入材料后发送。点击回复旁的 token 数可查看输入、输出、缓存、推理用量，以及提交时的速率余量。赠送额度余额另见侧栏。
 
-下载后用终端计算 SHA-256，与[本版的 SHA256SUMS](https://github.com/J-x-Z/aether-chat/releases/download/v1.2.0/SHA256SUMS) 比较。
+从 1.2 升级时，1.3 使用独立的钥匙串条目。若启动后提示设置密钥，请重新输入。旧条目会保留。
+
+下载后用终端计算 SHA-256，与[本版的 SHA256SUMS](https://github.com/J-x-Z/aether-chat/releases/download/v1.3.0/SHA256SUMS) 比较。
 
 ```sh
-shasum -a 256 "$HOME/Downloads/Aether-Chat-1.2.0-macOS-arm64.dmg"
+shasum -a 256 "$HOME/Downloads/Aether-Chat-1.3.0-macOS-arm64.dmg"
 ```
 
-### 模型和数据
+## 工具和附件
 
-- **仅请求 `gpt-6.3-astra`**，没有自动降级。不同项目的可用模式可能不同。默认 Persistent 使用服务端后台响应，设置 `store: true` 和 24 小时任务期限，退出后可以继续查询。Low、Medium、High、XHigh 和 Max 使用流式响应并设置 `store: false`。实际调用使用你自己的 API 额度。
-- **发送内容**包括本轮消息、选取的对话上下文、[内置编程偏好](src/guidance.aeth)和本机工具链检测结果。请求直达 OpenAI。编程偏好涉及 AetherLang、模拟量子运行时和 [FileVeil](https://github.com/J-x-Z/fileveil)。聊天客户端不会根据模型回复执行安装命令。
-- **本机存储**将聊天记录以未加密的 JSON 文件保存在 `~/Library/Application Support/Aether Chat/Threads/`。请勿把这个目录作为问题附件。删除本地历史不会删除已交给服务端保存的响应。更换临时签名的构建后，macOS 可能要求重新授权钥匙串。
+点击输入框下方的「工具」调整当前对话。小数字表示已启用的工具数。新对话默认启用联网搜索、图片生成和代码解释器。Astra 按需决定是否使用，具体权限及费用取决于你的 API 项目和[计费规则](https://developers.openai.com/api/docs/pricing/)。
+
+![在工具面板中设置云端计算、文档、视频和 MCP](docs/tools.png)
+
+| 工具 | 使用方式 |
+| --- | --- |
+| 联网搜索 | 请求核对近期信息，点击回复中的来源查看原文。 |
+| 图片生成 | 描述要生成的图片，或从回形针按钮添加参考图。结果可预览和保存为 PNG。 |
+| 代码解释器 | 添加数据文件，要求在云端运行 Python、分析数据或制作图表。及时保存容器中的生成文件。 |
+| 托管 Shell | 在「云端计算」中切换。它和代码解释器只能选一个，均使用禁用外网的云端容器，无法访问 Mac 的终端。 |
+| 文件检索 | 添加 PDF 等文档建立临时索引，或填入已有向量库 ID。 |
+| 视频理解 | 添加 MP4，再指定需要核对的片段或时间点。 |
+| MCP 服务器 | 可选「OpenAI 文档」或可信的远程 HTTPS 服务器。调用前在原生窗口核对目标和参数，逐项允许或拒绝。 |
+| 工具搜索 | 连接 MCP 后默认开启，按需查找该服务器提供的工具。 |
+
+每个对话最多添加 8 个文件，合计 192 MB。单个 MP4 上限 128 MB，其他文件 32 MB。附件在发送时上传到 OpenAI，文件设置为 48 小时后过期，临时索引在最后使用 1 天后过期。移除附件会停止后续引用，不会立即删除已上传的副本。断开向量库不会删除已有知识库。
+
+## 模型和数据
+
+- **对话模型**固定为 `gpt-6.3-astra`，不自动降级。图片生成工具使用 `gpt-image-2.6-sunburst`。默认 Persistent 在服务端后台运行，期限 24 小时，设置 `store: true` 以便退出后取回。Low、Medium、High、XHigh 和 Max 通常使用流式响应和 `store: false`。连接远程 MCP 时，各模式都保存响应以便继续审批。
+- **发送内容**包括本轮消息、选取的上下文、主动添加的附件、[内置编程偏好](src/guidance.aeth)和本机工具链检测结果。请求直达 OpenAI。编程偏好包括 AetherLang、模拟量子运行时和 [FileVeil](https://github.com/J-x-Z/fileveil)。应用不会根据模型回复在本机运行安装命令。
+- **远程 MCP** 由 OpenAI 连接。服务地址及可选的服务访问令牌会随请求发送给 OpenAI，用于连接并获取工具列表。请只连接可信服务，使用该服务专用的令牌。经你允许的调用参数会交给相应服务。附件选择、服务连接和待审批调用只在当前运行期间有效，服务令牌不写入本地聊天记录。
+- **本机存储**位于 `~/Library/Application Support/Aether Chat/`。聊天记录以未加密的 JSON 保存在 `Threads/`，生成图保存在 `Generated/`。删除对话会清理对应的本地生成图，云端响应独立保留。更换临时签名的构建后，macOS 可能要求重新授权钥匙串。
 - **外观**默认「深色 · 量子夜景」。菜单栏「外观」可选择「浅色 · 量子波浪」或跟随系统。右上角的 **6 Qubits** 可以暂停动画。两套背景均在本地模拟 6 个量子比特，浅色波浪还用到了 [64 点量子傅里叶变换](src/sky.aeth)，运行背景不产生 API 用量。
 
 ![浅色主题中的六量子比特波浪](docs/wave.png)
@@ -43,7 +65,7 @@ codex mcp add aether_chat -- "/Applications/Aether Chat.app/Contents/MacOS/Aethe
 | 工具 | 用途 |
 | --- | --- |
 | `aether_environment` | 检查本机编译器。默认查询 GitHub 上的 AetherLang 稳定版本，传入 `check_updates: false` 可仅在本机检查。 |
-| `astra_review` | 提交明确传入的文本，默认 Persistent。工具不会自行读取项目文件。 |
+| `astra_review` | 提交明确传入的文本，默认 Persistent。可选参数 `tools` 支持 `web_search`、`image_generation`、`code_interpreter`、`shell`，默认不附加这些工具。两种计算环境互斥。不会自行读取项目文件。 |
 | `astra_status` | 凭同一个 `job_id` 查询进度、结果及用量。等待时请勿重复提交。 |
 | `astra_cancel` | 取消指定后台请求。 |
 
@@ -53,7 +75,7 @@ MCP 的待处理任务恢复信息保存在 `~/Library/Application Support/Aethe
 
 ## 从源码构建
 
-在 Apple 芯片 Mac 上准备 Xcode Command Line Tools 和 [AetherLang 0.3.1](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.1)。离线测试还需要 Python 3。进入仓库根目录后执行以下命令。
+在 Apple 芯片 Mac 上准备 Xcode Command Line Tools 和 [AetherLang 0.3.2](https://github.com/J-x-Z/AetherLang/releases/tag/v0.3.2)。离线测试还需要 Python 3。进入仓库根目录后执行以下命令。
 
 ```sh
 aethc -V
@@ -62,7 +84,7 @@ aethc -V
 open "build/Aether Chat.app"
 ```
 
-离线测试使用模拟响应，无需 API 密钥。测试覆盖量子态归一化与傅里叶变换、流式解析、后台任务恢复、用量统计和 MCP。应用核心位于 [src](src)，macOS 外壳位于 [mac](mac)，本地 WebKit 界面位于 [ui](ui)。
+离线测试使用模拟响应，无需 API 密钥。测试覆盖量子态归一化与傅里叶变换、流式解析、后台任务恢复、用量统计、附件和索引、图片清理、工具配置和 MCP。应用核心位于 [src](src)，macOS 外壳位于 [mac](mac)，本地 WebKit 界面位于 [ui](ui)。
 
 ## 许可
 

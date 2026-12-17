@@ -21,7 +21,7 @@
     assert([self.request.URL.host isEqual:@"api.openai.com"]);
     BOOL post=[self.request.URL.path isEqual:@"/v1/responses"];
     NSString *status=@"completed", *rid=@"resp_test";
-    BOOL sse=NO;
+    BOOL sse=NO, withTools=NO;
     if (post) {
         assert([self.request.HTTPMethod isEqual:@"POST"]);
         NSData *bytes=self.request.HTTPBody;
@@ -37,6 +37,16 @@
         NSDictionary *p=[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
         assert([p[@"model"] isEqual:@"gpt-6.3-astra"] && [p[@"input"] count]==1);
         assert([p[@"instructions"] hasPrefix:@(ac_guidance())]);
+        NSArray *declared=[p[@"tools"] valueForKey:@"type"];
+        if ([p[@"input"][0][@"content"] isEqual:@"Offline tools"]) {
+            withTools=YES;
+            assert([declared containsObject:@"web_search"] && [declared containsObject:@"image_generation"]);
+            assert([declared containsObject:@"code_interpreter"]!=[declared containsObject:@"shell"]);
+            for (NSDictionary *tool in p[@"tools"]) {
+                if ([tool[@"type"] isEqual:@"shell"]) assert([tool[@"environment"][@"type"] isEqual:@"container_auto"]);
+                if ([tool[@"type"] isEqual:@"code_interpreter"]) assert([tool[@"container"][@"type"] isEqual:@"auto"]);
+            }
+        }
         if ([p[@"background"] boolValue]) {
             assert([p[@"store"] boolValue] && [p[@"tools"][0][@"type"] isEqual:@"clock"]);
             assert([p[@"reasoning"][@"experimental"][@"persistent"][@"deadline"] isEqual:@"24h"]);
@@ -54,6 +64,13 @@
     NSMutableDictionary *r=[@{@"status":status,@"id":rid} mutableCopy];
     if ([status isEqual:@"completed"]) {
         r[@"output"]=@[@{@"type":@"message",@"phase":@"final_answer",@"content":@[@{@"type":@"output_text",@"text":@"复核通过 ✓"}]}];
+        if (withTools) r[@"output"]=@[
+            @{@"type":@"web_search_call",@"status":@"completed"},
+            @{@"type":@"code_interpreter_call",@"status":@"completed",@"code":@"print(17*19)"},
+            @{@"type":@"message",@"content":@[@{@"type":@"output_text",@"text":@"已核对，结果为 323。[示例来源](https://example.org/math)",
+                @"annotations":@[@{@"type":@"url_citation",@"url":@"https://example.org/math",@"title":@"示例来源"},
+                    @{@"type":@"url_citation",@"url":@"javascript:alert(1)",@"title":@"unsafe"},
+                    @{@"type":@"container_file_citation",@"container_id":@"cntr_test",@"file_id":@"cfile_test",@"filename":@"table.csv"}]}]}];
         r[@"usage"]=@{@"input_tokens":@1024,@"output_tokens":@41,@"total_tokens":@1065,
                      @"input_tokens_details":@{@"cached_tokens":@512},@"output_tokens_details":@{@"reasoning_tokens":@32}};
     }
