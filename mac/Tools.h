@@ -1,5 +1,6 @@
 #pragma once
 #import <Cocoa/Cocoa.h>
+#import "MacShell.h"
 @class KeyStore;
 
 // Only native file panels can produce an ACFile. A WebKit message may refer
@@ -17,6 +18,7 @@
 @property(nonatomic,copy) NSString *vectorID, *indexID, *indexFingerprint;
 @property(nonatomic,copy) NSString *endpoint, *accessToken;
 @property(nonatomic) BOOL deferred;
+@property(nonatomic,strong) ACMacGrant *local;
 - (BOOL)hasResources;
 - (NSDictionary *)summary;
 - (NSString *)validateMask:(NSUInteger)mask;
@@ -46,7 +48,7 @@ typedef void (^ACPrepared)(NSDictionary *body,NSString *error);
 @interface ACPermission : NSObject
 @property(nonatomic,copy) NSString *ticket, *responseID;
 @property(nonatomic,copy) NSDictionary *request;
-@property(nonatomic,copy) NSArray *calls;
+@property(nonatomic,copy) NSArray *calls, *pendingResults;
 - (void)decideInWindow:(NSWindow *)window completion:(void (^)(NSDictionary *payload,NSString *label))done;
 @end
 

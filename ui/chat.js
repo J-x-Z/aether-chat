@@ -7,6 +7,7 @@ const paths = {
     globe:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Zm-20 0h20M12 2c6 6 6 14 0 20-6-6-6-14 0-20Z",
     picture:"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 17l6-6 6 6m-2-2 3-3 5 5M17 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z",
     document:"M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4",
+    desktop:"M4 4h16a2 2 0 0 1 2 2v10H2V6a2 2 0 0 1 2-2ZM8 20h8M12 16v4M7 8l2 2-2 2m5 0h4",
     terminal:"M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
     video:"M3 5h13v14H3zM16 10l5-3v10l-5-3Z",
     connect:"M12 5v5m0 0H5v4m7-4h7v4M9 2h6v4H9zM2 15h6v6H2zM16 15h6v6h-6z",
@@ -271,8 +272,11 @@ function turnView(turn,last,index) {
     const pending=turn.status===1;
     if (pending) byline.append(pulse());
     section.append(byline);
-    if(!pending || turn.effort==="persistent") usageView(turn,section,byline,index);
-    if(pending && turn.effort==="persistent") {
+    const local=!!(turn.toolMask&32);
+    if(!pending || local || turn.effort==="persistent") usageView(turn,section,byline,index);
+    if(pending && local) {
+        section.append(el("div","background-info local-activity",current.localActivity||"正在准备本机工具…"));
+    } else if(pending && turn.effort==="persistent") {
         const msg=turn.cancelling?"正在请求取消，等待 OpenAI 确认…":turn.pollError?
             "暂时无法查询，请检查网络和密钥。将自动重试查询，不会重新提交。":
             current.busy===selected()?"正在提交后台任务…":"正在后台处理。你可以新建对话，或稍后回来查看。";
@@ -292,6 +296,7 @@ function turnView(turn,last,index) {
         if (last) {
             if(turn.status===7||turn.status===19) note.append(button("更新密钥","key",()=>post("key")));
             if(turn.status===9||turn.status===20) note.append(button("查看用量","chart",()=>post("usage")));
+            if(local && turn.details) note.append(el("span","","重试可能再次执行命令，请先核对本机更改。"));
             note.append(button("重试","retry",()=>post("retry",{id:selected(),toolMask:toolMask()})));
         }
         section.append(note);
@@ -360,7 +365,6 @@ function render(state) {
     $("title").textContent=state.chat?.title||"新对话";
     $("title").title=state.chat?.title||"";
     $("effortLabel").textContent=label(state.effort);
-    $("modeNote").hidden=$("noteDivider").hidden=state.effort!=="persistent";
     $("keyLabel").textContent=state.key?"API 密钥":"设置 API 密钥";
     $("key").classList.toggle("set",!!state.key);
     $("key").title=["设置 OpenAI API 密钥","仅本次使用，点击管理","已保存到本机钥匙串，点击管理"][state.key];

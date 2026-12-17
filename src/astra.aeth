@@ -1,7 +1,7 @@
 // The only model this client can request is GPT-6.3 Astra. No fallback or
 // substitution is performed. Persistent is a separate protocol, not an effort.
 use bytes::Bytes;
-use tools::add_tools;
+use tools::{add_tools, MAC};
 use wire::{Writer, raw, quote, lit, eq};
 
 pub const MAX_EFFORT: i32 = 5;
@@ -41,7 +41,10 @@ pub fn settings(w: *Writer, e: i32, mask: u64, has_history: bool) {
         raw(w, "\"background\":true,\"store\":true");
         if !has_history { raw(w, ","); persistent(w); }
     } else if e >= 1 && e <= MAX_EFFORT {
-        raw(w, "\"stream\":true,\"store\":false,\"reasoning\":{\"effort\":");
+        // Local shell continuations submit a result against the stored ID.
+        if (mask & MAC) != 0 { raw(w, "\"store\":true,"); }
+        else { raw(w, "\"stream\":true,\"store\":false,"); }
+        raw(w, "\"reasoning\":{\"effort\":");
         quote(w, lit(effort_name(e))); raw(w, "}");
     } else { w.ok = false; }
     add_tools(w, mask, e == PERSISTENT && !has_history);

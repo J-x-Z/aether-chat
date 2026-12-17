@@ -4,6 +4,7 @@ use vec::{Vec, vec_new, vec_free, vec_push};
 use bytes::Bytes;
 use usage::{Counters, restore_usage, write_usage};
 use guidance::instructions;
+use tools::MAC;
 use astra::{settings, persistent_update, level, effort_name, valid_job, PERSISTENT};
 use json::{JsonValue, json_get, json_kind, JSON_ARRAY, JSON_TRUE};
 
@@ -50,6 +51,7 @@ pub const VIDEO_ERROR: i32 = 33;
 pub const SERVER_ERROR: i32 = 34;
 pub const DISCOVERY_ERROR: i32 = 35;
 pub const PREVIOUS_ERROR: i32 = 36;
+pub const LOCAL_ERROR: i32 = 37;
 pub fn explanation(code: i32) -> *u8 {
     if code == PENDING || code == COMPLETE { return ""; }
     if code == STOPPED { return "已停止生成"; }
@@ -87,6 +89,7 @@ pub fn explanation(code: i32) -> *u8 {
     if code == SERVER_ERROR { return "远程 MCP 配置被拒绝。请检查服务器设置，或断开连接后重试。"; }
     if code == DISCOVERY_ERROR { return "工具搜索配置被拒绝。可在「工具」中关闭工具搜索并保留 MCP 连接。"; }
     if code == PREVIOUS_ERROR { return "无法继续上次的 MCP 调用。请重新连接服务器后发起请求。"; }
+    if code == LOCAL_ERROR { return "本机执行未能继续。已运行的命令可能产生了更改，请核对执行记录后再试。"; }
     "请求未完成，请重试。"
 }
 
@@ -193,9 +196,13 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
         if code > DISCONNECTED as u64 { return false; }
         t.status = code as i32;
         let rejection: u64 = number(p, "rejection");
-        if t.status == REJECTED && rejection >= DEADLINE_ERROR as u64 && rejection <= PREVIOUS_ERROR as u64 {
+        if t.status == REJECTED && rejection >= DEADLINE_ERROR as u64 && rejection <= LOCAL_ERROR as u64 {
             t.status = rejection as i32;
         }
+        t.tools = number(p,"toolMask");
+        t.tools_set = json_get(p,"toolMask") != 0 as *JsonValue;
+        // A process restart never resumes a local operation or restores the grant.
+        if t.status == PENDING && (t.tools & MAC) != 0 { t.status = LOCAL_ERROR; }
         // The final persistent turn can be polled again after a restart.
         if t.status == PENDING && t.effort == PERSISTENT && p.next == 0 as *JsonValue {
             let id: Bytes = field(p, "job");
@@ -203,8 +210,6 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
                 if !assign(&mut t.job as *Vec<u8>, id) { return false; }
             } else { t.status = UNKNOWN_JOB; }
         } else if t.status == PENDING || (t.status == COMPLETE && t.answer.len == 0) { t.status = BROKEN; }
-        t.tools = number(p,"toolMask");
-        t.tools_set = json_get(p,"toolMask") != 0 as *JsonValue;
         let details: Bytes = field(p,"details");
         if details.len > 0 && details.len <= 262144 && !assign(&mut t.details as *Vec<u8>, details) { return false; }
         restore_usage(&mut t.meter as *Counters, p);
@@ -224,7 +229,7 @@ pub fn make_request(w: *Writer, c: *Chat, next: *Turn, retry: bool) {
     while i < count && c.turns.data[i].status != COMPLETE { i += 1; }
     let history: bool = i < count;
     settings(w, next.effort, next.tools, history);
-    instructions(w, view(&mut next.prompt as *Vec<u8>));
+    instructions(w, view(&mut next.prompt as *Vec<u8>), (next.tools & MAC) != 0);
     raw(w, ",\"input\":[");
     while i < count {
         let t: *Turn = c.turns.data[i];

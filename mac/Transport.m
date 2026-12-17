@@ -1,6 +1,7 @@
 #import "Transport.h"
 #import "KeyStore.h"
 #import "Tools.h"
+#import "LocalTurn.h"
 
 @interface Job : NSObject
 @property(nonatomic,copy) NSString *responseID;
@@ -20,6 +21,8 @@
     NSMutableData *_json;
     ACPreparation *_preparation;
     ACOutput *_current;
+    ACMacGrant *_grant;
+    ACLocalTurn *_localRun;
     NSMutableDictionary<NSNumber *,ACPermission *> *_permissions;
     BOOL _collectingTools;
     NSArray<NSString *> *_toolNames;
@@ -74,6 +77,7 @@
 - (void)post:(NSData *)body chat:(uint64_t)chat resources:(ACResources *)resources continuation:(NSDictionary *)continuation {
     [self forget:chat];
     _current=[ACOutput new]; _current.chat=chat;
+    _grant=resources.local.active?resources.local:nil;
     NSDictionary *base=ACDict(ACDecode(body));
     if (continuation) { [self submit:continuation]; return; }
     if (!resources.hasResources) { [self submit:base];return; }
@@ -84,6 +88,7 @@
         if (!self) return;
         self->_preparation=nil;
         if (failure) {
+            self->_grant=nil;
             NSData *problem=ACJSON(@{@"error":@{@"code":failure}});
             ac_end(self->_app,400,problem.bytes,problem.length);
             return;
@@ -92,17 +97,48 @@
     }];
 }
 - (void)submit:(NSDictionary *)body {
-    // Only approvals need another POST. Never store the original prompt or
+    // Never store the original prompt or
     // any OAuth access token in a job file or WebKit state.
     NSArray *tools=ACList(body[@"tools"]);
     _collectingTools=tools.count>0;
-    _toolNames=[tools valueForKey:@"type"];
+    NSMutableArray *names=[NSMutableArray new];
+    for (NSDictionary *t in tools) {
+        NSString *name=ACText(t[@"type"]);
+        if ([name isEqual:@"shell"] && [ACDict(t[@"environment"])[@"type"] isEqual:@"local"]) name=@"local";
+        [names addObject:name];
+    }
+    _toolNames=names;
     for (NSDictionary *t in tools) if ([t[@"type"] isEqual:@"mcp"]) {
         NSMutableDictionary *params=body.mutableCopy;
         [params removeObjectsForKeys:@[@"input",@"previous_response_id"]];
         _current.request=params;
     }
     if (!body.count || ![body[@"model"] isEqual:@"gpt-6.3-astra"]) { ac_end(_app,400,NULL,0);return; }
+    if (_grant || [_toolNames containsObject:@"local"]) {
+        if (!_grant.active || ![_toolNames containsObject:@"local"]) { _grant=nil; ac_end(_app,-6,NULL,0); return; }
+        _localRun=[[ACLocalTurn alloc] initWithChat:_current.chat grant:_grant keys:_keys session:_session output:_current];
+        __weak Transport *weak=self;
+        __weak ACLocalTurn *turn=_localRun;
+        [_localRun start:body progress:^(NSString *activity,NSDictionary *partial,NSHTTPURLResponse *response){
+            Transport *self=weak;
+            if (!self || !turn || self->_localRun!=turn) return;
+            if (response) [self recordLimits:response];
+            if (partial) {
+                NSData *update=ACJSON(partial);
+                ac_local_progress(self->_app,turn.chat,update.bytes,update.length);
+            }
+        } done:^(int32_t http,NSData *cleaned){
+            Transport *self=weak;
+            if (!self || !turn || self->_localRun!=turn) return;
+            self->_localRun=nil;self->_grant=nil;
+            ACOutput *output=self->_current;
+            if (output.permission && http==200) self->_permissions[@(output.chat)]=output.permission;
+            output.permission=nil;
+            [self endWithStatus:http data:cleaned];
+            output.request=nil;
+        }];
+        return;
+    }
     NSMutableURLRequest *request=ACRequest(_keys,@"responses",@"POST");
     request.HTTPBody=ACJSON(body);
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
@@ -112,7 +148,18 @@
     _task = [_session dataTaskWithRequest:request];
     [_task resume];
 }
+- (NSString *)localActivityFor:(uint64_t)chat {
+    return _localRun.chat==chat?_localRun.activity:nil;
+}
+- (void)revokeLocal:(uint64_t)chat {
+    [self forget:chat];
+    if (_grant && _current.chat==chat) {
+        [self stop]; ac_end(_app,-5,NULL,0);
+    }
+}
 - (void)stop {
+    [_localRun stop];_localRun=nil;_grant=nil;
+    _current.request=nil;_current.permission=nil;
     // Queued callbacks from the previous request cannot mutate a later turn.
     [_preparation cancel];_preparation=nil;
     NSURLSessionDataTask *task = _task;
@@ -182,6 +229,13 @@
     didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
     if (task != _task) { completionHandler(NSURLSessionResponseCancel); return; }
     _status = [(NSHTTPURLResponse *)response statusCode];
+    [self recordLimits:(NSHTTPURLResponse *)response];
+    if (_status < 200 || _status >= 300 || [response.MIMEType.lowercaseString containsString:@"json"]) {
+        _json = [NSMutableData new];
+    }
+    completionHandler(NSURLSessionResponseAllow);
+}
+- (void)recordLimits:(NSHTTPURLResponse *)response {
     // Only numeric rate limits from the original response are retained. In
     // particular, do not forward request IDs, organization names or raw headers.
     NSDictionary *fields = @{
@@ -200,10 +254,6 @@
         NSData *data = [NSJSONSerialization dataWithJSONObject:limits options:0 error:nil];
         if (data) ac_limits(_app,data.bytes,data.length);
     }
-    if (_status < 200 || _status >= 300 || [response.MIMEType.lowercaseString containsString:@"json"]) {
-        _json = [NSMutableData new];
-    }
-    completionHandler(NSURLSessionResponseAllow);
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     if (task != _task) return;
@@ -222,6 +272,9 @@
     int32_t status = (int32_t)_status;
     if (error) { status = error.code == NSURLErrorTimedOut ? -2 : (_status ? -4 : -1); }
     if (data.length && status>=200 && status<300) data=[self clean:data output:_current];
+    [self endWithStatus:status data:data];
+}
+- (void)endWithStatus:(int32_t)status data:(NSData *)data {
     if (status==400 || status==424 || status==502) {
         NSDictionary *e=ACDict(ACDict(ACDecode(data))[@"error"]);
         NSString *param=ACText(e[@"param"]);

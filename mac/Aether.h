@@ -9,6 +9,7 @@ const char *ac_explanation(int32_t);
 const char *mac_toolchain(void);
 const char *mac_cocoa_way(void);
 void ac_limits(ACApp, const void *, uint64_t);
+void ac_local_progress(ACApp, uint64_t, const void *, uint64_t);
 void ac_action(ACApp, const void *, uint64_t);
 int32_t ac_restore(ACApp, uint64_t id, const void *, uint64_t);
 int32_t ac_poll(ACApp, uint64_t, int32_t, const void *, uint64_t, int32_t);

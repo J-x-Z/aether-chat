@@ -222,6 +222,29 @@ int32_t mac_run(ACApp handle) {
         assert([json(saved.bytes,saved.length)[@"turns"][0][@"toolMask"] isEqual:@11]);
         puts("PASS  Clock and optional tools coexist; mutually exclusive environments, attachment-only output and serialized tool state");
 
+        act(@{@"action":@"new"});
+        countBefore=posts;
+        for (NSNumber *mask in @[@34,@36,@64]) act(@{@"action":@"send",@"id":@0,@"text":@"bad",@"toolMask":mask});
+        assert(posts==countBefore);
+        act(@{@"action":@"send",@"id":@0,@"text":@"local",@"toolMask":@41});
+        assert([body[@"tools"][2][@"environment"][@"type"] isEqual:@"local"]);
+        assert([body[@"instructions"] containsString:@"已为当前对话开启本机完全访问"]);
+        NSNumber *localID=view[@"busy"];NSData *pendingLocal=saved;
+        int beforeStops=stops, beforeWatches=watches;
+        const char *meter="{\"usage\":{\"input_tokens\":42,\"output_tokens\":1},\"ac_details\":\"[]\"}";
+        ac_local_progress(app,localID.unsignedLongLongValue,meter,strlen(meter));
+        assert([last()[@"total"] isEqual:@43]);
+        act(@{@"action":@"stop",@"id":localID});status(2);
+        assert(stops==beforeStops+1);
+        act(@{@"action":@"delete",@"id":localID});
+        assert(ac_restore(app,localID.unsignedLongLongValue,pendingLocal.bytes,pendingLocal.length));
+        act(@{@"action":@"open",@"id":localID});status(37);assert(watches==beforeWatches);
+        act(@{@"action":@"effort",@"effort":@"max"});
+        act(@{@"action":@"retry",@"id":localID,@"toolMask":@32});
+        assert([body[@"store"] boolValue] && !body[@"stream"] && !body[@"background"]);
+        end(400,@"{\"error\":{\"code\":\"client_param_local\"}}");status(37);
+        puts("PASS  Local shell masks, cumulative usage, stop and no recovery of a local job on restart");
+
         // Restore a pre-tools answer followed by a rejected Persistent turn.
         // The retry must preserve the earlier pair and send the new question once.
         NSData *old=[NSJSONSerialization dataWithJSONObject:@{@"id":@900,@"title":@"Previous session",

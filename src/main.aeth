@@ -7,9 +7,11 @@ use json::{JsonInput, JsonValue, json_decode_bytes, json_free, JSON_MAX_BYTES};
 use vec::{Vec, vec_new, vec_free, vec_push};
 use bytes::Bytes;
 use sky::sample_sky;
-use tools::allowed;
+use tools::{allowed, MAC};
 use guidance::{guidance, cocoa_selected};
-use usage::{Counters, read_limits};
+use usage::{Counters, read_limits, read_usage};
+use chat::LOCAL_ERROR;
+use json::json_get;
 use astra::{level, effort_name, PERSISTENT};
 
 extern "C" {
@@ -165,7 +167,7 @@ fn submit(app: *App, c: *Chat, q: Bytes, retry: bool, flags: u64, body: *Writer)
     PENDING
 }
 fn send(app: *App, text: Bytes, retry: bool, flags: u64) {
-    if !allowed(flags) { mac_note("代码解释器和托管 Shell 只能选择一项。"); return; }
+    if !allowed(flags) { mac_note("代码解释器、托管 Shell 和本机 Shell 只能选择一项。"); return; }
     if app.active != 0 as *Chat { mac_note("请先等待当前回复，或停止生成。"); return; }
     if mac_key_mode() == 0 { mac_edit_key(); return; }
     let mut q: Bytes = text;
@@ -203,7 +205,9 @@ fn command(app: *App, v: *JsonValue) {
         if c == 0 as *Chat || c.id != number(v, "id") { return; }
         let t: *Turn = latest(c);
         if t.status != PENDING || t.cancelling { return; }
-        if t.effort == PERSISTENT {
+        if (t.tools & MAC) != 0 && app.active == c {
+            mac_stop(); finish(app, STOPPED);
+        } else if t.effort == PERSISTENT {
             t.cancelling = true;
             mac_cancel_job(c.id);
             render(app, false);
@@ -254,6 +258,20 @@ pub fn ac_action(app: *App, data: *u8, n: u64) {
 pub fn ac_guidance() -> *u8 { guidance() }
 #[no_mangle]
 pub fn ac_explanation(code: i32) -> *u8 { explanation(code) }
+// A multi-call local turn keeps one visible answer and one cumulative meter.
+#[no_mangle]
+pub fn ac_local_progress(app: *App, id: u64, data: *u8, n: u64) {
+    if app.active == 0 as *Chat || app.active.id != id || n > 524288 { return; }
+    let t: *Turn = latest(app.active);
+    if (t.tools & MAC) == 0 { return; }
+    let d: JsonInput = json_decode_bytes(data, n);
+    if d.code != 0 { return; }
+    read_usage(&mut t.meter as *Counters, json_get(d.doc.root,"usage"));
+    let details: Bytes = field(d.doc.root,"ac_details");
+    if details.len > 0 && details.len <= 200000 { assign(&mut t.details as *Vec<u8>, details); }
+    json_free(d.doc);
+    render(app, false);
+}
 #[no_mangle]
 pub fn ac_limits(app: *App, data: *u8, n: u64) {
     if app.active == 0 as *Chat || n > 1024 { return; }
@@ -280,7 +298,8 @@ pub fn ac_chunk(app: *App, data: *u8, n: u64) -> i32 {
 pub fn ac_end(app: *App, http: i32, data: *u8, n: u64) {
     if app.active == 0 as *Chat { return; }
     let t: *Turn = latest(app.active);
-    if http == -5 { finish(app, STOPPED); }
+    if http == -6 { finish(app, LOCAL_ERROR); }
+    else if http == -5 { finish(app, STOPPED); }
     else if http == -1 { finish(app, OFFLINE); }
     else if http == -2 { finish(app, TIMEOUT); }
     else if http == -3 { finish(app, TOO_LARGE); }
@@ -330,7 +349,7 @@ pub fn ac_poll(app: *App, id: u64, http: i32, data: *u8, n: u64, cancel: i32) ->
 #[no_mangle]
 pub fn ac_quit(app: *App) {
     if app.active != 0 as *Chat {
-        let submitting: bool = latest(app.active).effort == PERSISTENT;
+        let submitting: bool = latest(app.active).effort == PERSISTENT && (latest(app.active).tools & MAC) == 0;
         mac_stop();
         finish(app, if submitting { UNKNOWN_JOB } else { STOPPED });
     }

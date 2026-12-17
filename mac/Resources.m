@@ -56,7 +56,7 @@ NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames) {
         NSUInteger index=[[parameter substringWithRange:NSMakeRange(6,range.length-7)] integerValue];
         NSString *name=index<toolNames.count?ACText(toolNames[index]):@"";
         if ([name isEqual:@"clock"]) return @"client_param_persistent";
-        if ([@[@"web_search",@"image_generation",@"code_interpreter",@"shell",@"file_search",@"video_read",@"mcp",@"tool_search"] containsObject:name])
+        if ([@[@"web_search",@"image_generation",@"code_interpreter",@"shell",@"local",@"file_search",@"video_read",@"mcp",@"tool_search"] containsObject:name])
             return [@"client_param_" stringByAppendingString:name];
     }
     return @"client_tool_failed";
@@ -107,11 +107,15 @@ NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames) {
     for (ACFile *f in self.files) [items addObject:@{@"name":f.url.lastPathComponent,@"kind":f.kind,@"token":f.token,
         @"size":@(f.length),@"uploaded":@(f.fileID.length>0)}];
     return @{@"files":items,@"server":[NSURL URLWithString:self.endpoint?:@""].host?:@"",
+        @"local":@(self.local.active),@"directory":self.local.active?
+            ([self.local.directory.path isEqual:NSHomeDirectory()]?@"~":self.local.directory.lastPathComponent):@"",
         @"store":@(self.vectorID.length>0),@"deferred":@(self.deferred)};
 }
 - (NSString *)validateMask:(NSUInteger)mask {
+    if ((mask&32) && (!self.local.active || (mask&6))) return @"请确认当前对话的本机完全访问设置。";
     if ((mask&6)==6) return @"代码解释器和托管 Shell 只能选择一项。";
     for (ACFile *f in self.files) {
+        if ([f.kind isEqual:@"data"] && (mask&32)) return @"请移除云端计算附件，直接告诉本机 Shell 文件路径。";
         if ([f.kind isEqual:@"data"] && !(mask&6)) return @"请为数据附件启用代码解释器或托管 Shell。";
         if (f.uploaded && -f.uploaded.timeIntervalSinceNow>=ACFileLifetime) return @"附件已过期，请移除并重新选择。";
     }

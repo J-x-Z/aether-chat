@@ -16,6 +16,35 @@ static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:N
 @implementation ACResources (Panels)
 - (void)configure:(NSString *)kind inWindow:(NSWindow *)window changed:(void (^)(NSString *))done {
     if (window.attachedSheet) return;
+    if ([kind isEqual:@"localOn"] && !self.local.active) {
+        NSAlert *confirm=[NSAlert new];
+        confirm.alertStyle=NSAlertStyleWarning;
+        confirm.messageText=@"对当前对话开启本机完全访问？";
+        confirm.informativeText=@"Astra 将以你的 Mac 登录账号执行命令，可联网、运行程序、读取、修改或删除文件。每条命令不会再次确认，起始目录不限制访问范围。\n\n命令和输出会发送至 OpenAI，本轮响应将保存在云端。网页、附件和工具结果可能诱导模型执行危险操作。请只在可信任务中开启。\n\n权限仅对这条对话有效，可随时关闭，退出应用后自动失效。";
+        [confirm addButtonWithTitle:@"取消"];
+        NSButton *allow=[confirm addButtonWithTitle:@"开启完全访问"];
+        allow.hasDestructiveAction=YES;
+        [confirm beginSheetModalForWindow:window completionHandler:^(NSModalResponse choice) {
+            if (choice!=NSAlertSecondButtonReturn) return;
+            self.local=[[ACMacGrant alloc] initWithDirectory:[NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]];
+            done(self.local?nil:@"无法访问个人目录。");
+        }];
+        return;
+    }
+    if ([kind isEqual:@"directory"] && self.local.active) {
+        ACMacGrant *old=self.local;
+        NSOpenPanel *panel=[NSOpenPanel openPanel];
+        panel.canChooseFiles=NO;panel.canChooseDirectories=YES;panel.allowsMultipleSelection=NO;
+        panel.prompt=@"设为起始目录";panel.directoryURL=old.directory;
+        panel.message=@"每条本机命令都会从此目录开始，仍可访问账号有权限访问的其他位置。";
+        [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse choice){
+            if (choice!=NSModalResponseOK || self.local!=old || !old.active) return;
+            ACMacGrant *next=[[ACMacGrant alloc] initWithDirectory:panel.URL];
+            if (!next) { done(@"无法使用所选目录。");return; }
+            [old revoke];self.local=next;done(nil);
+        }];
+        return;
+    }
     if ([kind isEqual:@"mcp"] || [kind isEqual:@"store"]) {
         BOOL mcp=[kind isEqual:@"mcp"];
         NSAlert *alert=sheet(mcp?@"连接远程 MCP":@"连接文件检索向量库",mcp?
@@ -80,7 +109,7 @@ static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:N
 - (void)ask:(NSUInteger)idx inWindow:(NSWindow *)window decisions:(NSMutableArray *)items done:(void (^)(NSDictionary *,NSString *))done {
     if (idx>=self.calls.count) {
         NSMutableDictionary *body=self.request.mutableCopy;
-        body[@"previous_response_id"]=self.responseID; body[@"input"]=items;
+        body[@"previous_response_id"]=self.responseID; body[@"input"]=[(self.pendingResults?:@[]) arrayByAddingObjectsFromArray:items];
         NSUInteger approved=0;
         for (NSDictionary *item in items) if ([item[@"approve"] boolValue]) approved++;
         NSString *label=[NSString stringWithFormat:@"MCP 调用决定 · 允许 %lu 项，拒绝 %lu 项",(unsigned long)approved,(unsigned long)(items.count-approved)];

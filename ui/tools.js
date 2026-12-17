@@ -31,7 +31,7 @@ const fileNames={search:"文件检索",video:"视频理解",data:"计算数据",
 const fileIcons={search:"document",video:"video",data:"terminal",image:"picture"};
 function drawToolBar() {
     const r=resources(), mask=toolMask(), files=r.files||[];
-    const active=[mask&1,mask&2,mask&4,mask&8,r.store||files.some(f=>f.kind==="search"),
+    const active=[mask&1,r.local||!!(mask&6),mask&8,r.store||files.some(f=>f.kind==="search"),
         files.some(f=>f.kind==="video"),r.server,r.server&&r.deferred].filter(Boolean).length;
     $("toolCount").textContent=String(active);
     $("toolSelect").title="当前对话可用 "+active+" 项工具，按需调用，可能另计费";
@@ -43,11 +43,23 @@ function drawToolBar() {
         b.append(el("span","",name),icon("cross")); b.title=detail+" · 点击移除";
         b.setAttribute("aria-label","移除 "+name); b.disabled=generating();tokens.append(b);
     }
+    if(r.local) {
+        const off=button("","desktop",()=>workspace("localOff"),"resource-chip local-chip");
+        off.append(el("span","","本机完全访问 · "+r.directory),icon("cross"));
+        off.title=generating()?"关闭本机完全访问并停止本轮":"关闭此对话的本机完全访问";
+        off.setAttribute("aria-label",off.title);
+        tokens.append(off);
+    }
     for(const f of files) chip(f.name,fileIcons[f.kind],fileNames[f.kind]+" · "+(f.uploaded?"已上传":"发送时上传"),()=>workspace("remove",{token:f.token}));
     if(r.store) chip("已连接向量库","document","云端文件检索",()=>workspace("remove",{kind:"store"}));
     if(r.server) chip(r.server,"connect","已连接 MCP，本轮响应会在云端保存",()=>workspace("remove",{kind:"mcp"}));
     tokens.hidden=!tokens.childElementCount;
-    $("modeNote").hidden=$("noteDivider").hidden=current.effort!=="persistent"&&!r.server;
+    $("modeNote").hidden=$("noteDivider").hidden=current.effort!=="persistent"&&!r.server&&!r.local;
+    if(r.local) {
+        $("modeNote").textContent="本机命令及输出将发送至 OpenAI";
+        $("modeNote").title="本轮响应会保存在云端。请保持应用运行，退出后自动关闭本机访问。";
+        return;
+    }
     $("modeNote").textContent=current.effort==="persistent"?"后台最长 24 小时 · 云端保存本次响应":"MCP 授权 · 云端保存本次响应";
     $("modeNote").title=r.server?"启用 MCP 时云端保存本轮响应，以便继续审批。":"Persistent 会在 OpenAI 端保存本次响应，方便退出后取回。";
 }
@@ -75,12 +87,20 @@ function drawOptions() {
     for (const [bit,symbol,title,hint] of [[1,"globe","联网搜索","搜索网页并在回复中列出来源"],[8,"picture","图片生成","生成或编辑图片，支持保存原图"]]) {
         basics.append(toolRow(symbol,title,hint,toggle(title,!!(mask&bit),()=>setMask(mask^bit))));
     }
+    const localButtons=r.local?buttons(action("更改目录…",()=>{panel.close();workspace("directory");}),
+        button("关闭","",()=>workspace("localOff"),"small-action local-disable")):
+        action("开启…",()=>{panel.close();workspace("localOn");});
+    const localRow=toolRow("desktop","本机完全访问",r.local?"已开启 · 起始目录 "+r.directory:"在此 Mac 上以当前账号执行命令",localButtons);
+    localRow.classList.add("local-option");
+    if(r.local) localRow.classList.add("enabled");
+    basics.append(localRow);
     const compute=el("div","compute-choice");
     for(const [id,name] of [[0,"关闭"],[2,"代码解释器"],[4,"托管 Shell"]]) {
         const b=button(name,"",()=>setMask((mask&~6)|id));
-        b.setAttribute("aria-pressed",String((mask&6)===id));b.setAttribute("aria-label",name);compute.append(b);
+        b.disabled=!!r.local;
+        b.setAttribute("aria-pressed",String((r.local?0:mask&6)===id));b.setAttribute("aria-label",name);compute.append(b);
     }
-    basics.append(toolRow("terminal","云端计算",mask&2?"运行 Python、处理数据":mask&4?"仅在云端容器运行命令":"可选一种计算环境",compute));
+    basics.append(toolRow("terminal","云端计算",r.local?"本机执行期间暂停":mask&2?"运行 Python、处理数据":mask&4?"仅在云端容器运行命令":"可选一种计算环境",compute));
     const docs=group(), count=k=>files.filter(f=>f.kind===k).length;
     docs.append(toolRow("document","文件检索",count("search")?count("search")+" 份文档 · 临时索引":r.store?"使用已连接的向量库":"搜索文档或已有知识库",
         buttons(action(r.store?"断开向量库":"向量库 ID",()=>r.store?workspace("remove",{kind:"store"}):chooseResource("store")),
@@ -108,6 +128,7 @@ panel.onclick=e=>{
 $("attach").onclick=()=>{
     const items=[["search","检索文档","PDF、Word、文本等"],["data","计算数据","表格、代码或压缩包"],
         ["image","参考图片","PNG、JPEG、WebP"],["video","视频理解","MP4 · 最多 128 MB"]]
+        .filter(([kind])=>!resources().local||kind!=="data")
         .map(([kind,title,desc])=>{
             const b=button("",fileIcons[kind],()=>chooseResource(kind));
             const s=el("span","skill-copy");s.append(el("strong","",title),el("small","",desc));b.append(s);return b;

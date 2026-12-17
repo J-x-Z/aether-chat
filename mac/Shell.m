@@ -102,6 +102,7 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
 - (void)editKey:(id)sender {
     if (self.busy) { mac_note("请等待当前提交结束后再更换密钥。");return; }
     [self.keys editInWindow:self.window onChange:^(NSString *note) {
+        for (ACResources *r in self.contexts.allValues) [r.local revoke];
         [self.contexts removeAllObjects]; [self.transport clearPermissions];
         ac_refresh(self.app);
         [self emit:@{@"type":@"note",@"text":note}];
@@ -151,7 +152,10 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     [NSApp activate];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
-- (void)applicationWillTerminate:(NSNotification *)note { ac_quit(self.app); }
+- (void)applicationWillTerminate:(NSNotification *)note {
+    ac_quit(self.app);
+    for (ACResources *r in self.contexts.allValues) [r.local revoke];
+}
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))resolve {
     BOOL permitted = action.targetFrame.isMainFrame && [action.request.URL.URLByStandardizingPath isEqual:self.page.URLByStandardizingPath];
@@ -171,6 +175,7 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     self.locked=[chat[@"working"] boolValue]; self.busy=[state[@"busy"] unsignedLongLongValue]!=0;
     ACResources *resources=self.contexts[identifier];
     state[@"resources"]=resources.summary?:@{};
+    state[@"localActivity"]=[self.transport localActivityFor:identifier.unsignedLongLongValue]?:@"";
     state[@"gate"]=[self.transport permissionFor:identifier.unsignedLongLongValue].ticket?:@"";
     [self emit:@{@"type":@"state",@"value":state}];
 }
@@ -178,6 +183,14 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     NSNumber *key=self.visible?:@0;
     if (![msg[@"id"] isEqual:key]) return;
     NSString *op=ACText(msg[@"op"]),*kind=ACText(msg[@"kind"]);
+    if ([op isEqual:@"localOff"]) {
+        ACResources *r=self.contexts[key];
+        if (!r.local.active) return;
+        [r.local revoke]; r.local=nil;
+        [self.transport revokeLocal:key.unsignedLongLongValue];
+        ac_refresh(self.app);return;
+    }
+    if (self.window.attachedSheet) return;
     if ([op isEqual:@"result"]) {
         if (![msg[@"turn"] isKindOfClass:NSNumber.class]||![msg[@"index"] isKindOfClass:NSNumber.class]) return;
         NSUInteger n=[msg[@"turn"] unsignedIntegerValue], index=[msg[@"index"] unsignedIntegerValue];
@@ -216,7 +229,18 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     if (self.locked) { mac_note("请等本轮结束后再调整附件和服务。");return; }
     ACResources *r=self.contexts[key];
     if (!r) { r=[ACResources new];self.contexts[key]=r; }
-    if ([op isEqual:@"add"]) {
+    if ([op isEqual:@"localOn"] || [op isEqual:@"directory"]) {
+        [r configure:op inWindow:self.window changed:^(NSString *note){
+            if (![self.visible isEqual:key] || self.contexts[key]!=r || self.locked) {
+                [r.local revoke];r.local=nil;
+            }
+            [self.transport forget:key.unsignedLongLongValue];
+            ac_refresh(self.app);
+            if (note) mac_note(note.UTF8String);
+        }];
+        return;
+    }
+    if ([op isEqual:@"add"] && [@[@"store",@"mcp",@"data",@"video",@"image",@"search"] containsObject:kind]) {
         [r configure:kind inWindow:self.window changed:^(NSString *note){
             if (!note && [kind isEqual:@"mcp"]) [self.transport forget:key.unsignedLongLongValue];
             ac_refresh(self.app);
@@ -242,10 +266,20 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     NSString *action = msg[@"action"];
     if (![action isKindOfClass:NSString.class]) return;
     if ([action isEqual:@"workspace"]) { [self toolAction:msg];return; }
+    if (self.window.attachedSheet && ![action isEqual:@"sky"] && ![action isEqual:@"stop"]) return;
+    if (([action isEqual:@"new"] || [action isEqual:@"open"]) && !self.visible.unsignedLongLongValue) {
+        // An unsent draft has no durable chat identifier.
+        [self.contexts[@0].local revoke]; self.contexts[@0].local=nil;
+    }
     if ([action isEqual:@"send"] || [action isEqual:@"retry"]) {
         if (![msg[@"id"] isEqual:self.visible]) return;
         ACResources *r=self.contexts[self.visible];
         NSUInteger mask=[msg[@"toolMask"] isKindOfClass:NSNumber.class]?[msg[@"toolMask"] unsignedIntegerValue]&15:0;
+        // Never accept the local capability bit from WebKit or a history file.
+        if (r.local.active) mask=(mask&~6u)|32;
+        if ([action isEqual:@"retry"] && ([self.turns.lastObject[@"toolMask"] unsignedIntegerValue]&32) && !r.local.active) {
+            mac_note("原消息使用了本机命令。请重新开启本机完全访问，或作为新消息发送。");return;
+        }
         NSString *problem=[r validateMask:mask];
         if (problem) { mac_note(problem.UTF8String);return; }
         if ([action isEqual:@"retry"] && ([self.turns.lastObject[@"toolMask"] unsignedIntegerValue]&16) && !r.hasResources) {
@@ -339,6 +373,7 @@ const void *mac_compact(const void *p,uint64_t n,uint64_t *length) {
     *length=frame.length;return frame.bytes;
 }
 void mac_forget(uint64_t i) {
+    [shell.contexts[@(i)].local revoke];
     [shell.contexts removeObjectForKey:@(i)];
     [shell.transport forget:i];
     ACRemoveArtifacts(i);

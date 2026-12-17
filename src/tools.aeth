@@ -7,12 +7,16 @@ pub const PYTHON: u64 = 2;
 pub const SHELL: u64 = 4;
 pub const IMAGE: u64 = 8;
 // Bit 16 marks a native resource plan, including a possible MCP approval.
+// Bit 32 is only set by the native desktop host after a user grants access.
+// The bit in past turn metadata is descriptive and never grants permission.
+pub const MAC: u64 = 32;
 
 pub fn allowed(mask: u64) -> bool {
-    mask < 32 && (mask & (PYTHON | SHELL)) != (PYTHON | SHELL)
+    let runtime: u64 = mask & (PYTHON | SHELL | MAC);
+    mask < 64 && (runtime == 0 || runtime == PYTHON || runtime == SHELL || runtime == MAC)
 }
 pub fn add_tools(w: *Writer, mask: u64, clock: bool) {
-    if (mask & 15) == 0 && !clock { return; }
+    if (mask & (15 | MAC)) == 0 && !clock { return; }
     raw(w, ",\"tools\":[");
     let mut comma: bool = clock;
     if clock { raw(w, "{\"type\":\"clock\"}"); }
@@ -21,7 +25,11 @@ pub fn add_tools(w: *Writer, mask: u64, clock: bool) {
         raw(w, "{\"type\":\"web_search\"}");
         comma = true;
     }
-    if (mask & PYTHON) != 0 {
+    if (mask & MAC) != 0 {
+        if comma { raw(w, ","); }
+        raw(w, "{\"type\":\"shell\",\"environment\":{\"type\":\"local\"}}");
+        comma = true;
+    } else if (mask & PYTHON) != 0 {
         if comma { raw(w, ","); }
         raw(w, "{\"type\":\"code_interpreter\",\"container\":{\"type\":\"auto\",\"memory_limit\":\"1g\",\"network_policy\":{\"type\":\"disabled\"}}}");
         comma = true;

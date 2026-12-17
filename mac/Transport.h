@@ -10,6 +10,8 @@
 - (void)saveFile:(NSDictionary *)file window:(NSWindow *)window;
 - (void)clearPermissions;
 - (void)stop;
+- (NSString *)localActivityFor:(uint64_t)chat;
+- (void)revokeLocal:(uint64_t)chat;
 - (void)watch:(uint64_t)chat response:(NSString *)responseID;
 - (void)cancelJob:(uint64_t)chat;
 @end

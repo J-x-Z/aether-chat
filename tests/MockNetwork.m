@@ -9,6 +9,7 @@
 + (void)disablePromptsForCommandLine {}
 - (NSInteger)mode {return 2;}
 - (BOOL)readFailed {return NO;}
+- (NSString *)redactCredential:(NSString *)text { return text; }
 - (void)authorize:(NSMutableURLRequest *)request { }
 - (void)editInWindow:(NSWindow *)window onChange:(void (^)(NSString *))changed {abort();}
 @end

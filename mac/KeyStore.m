@@ -3,7 +3,7 @@
 
 static NSDictionary *query(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-             (__bridge id)kSecAttrService: @"local.aetherlang.AetherChat.openai.v3",
+             (__bridge id)kSecAttrService: @"local.aetherlang.AetherChat.openai.v4",
              (__bridge id)kSecAttrAccount: @"OpenAI API"};
 }
 
@@ -40,6 +40,9 @@ static NSDictionary *query(void) {
 
 - (NSInteger)mode { return _secret.length ? (_saved ? 2 : 1) : 0; }
 
+- (NSString *)redactCredential:(NSString *)text {
+    return _secret.length ? [text stringByReplacingOccurrencesOfString:_secret withString:@"[已隐藏]"] : text;
+}
 - (void)authorize:(NSMutableURLRequest *)request {
     if (_secret.length) [request setValue:[@"Bearer " stringByAppendingString:_secret] forHTTPHeaderField:@"Authorization"];
 }
@@ -47,7 +50,7 @@ static NSDictionary *query(void) {
 - (BOOL)store:(NSString *)value {
     NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *fields = @{(__bridge id)kSecValueData:data,
-                             (__bridge id)kSecAttrLabel:@"Aether Chat 1.3 · OpenAI API"};
+                             (__bridge id)kSecAttrLabel:@"Aether Chat 1.4 · OpenAI API"};
     OSStatus r = SecItemUpdate((__bridge CFDictionaryRef)query(), (__bridge CFDictionaryRef)fields);
     if (r == errSecItemNotFound) {
         NSMutableDictionary *q = query().mutableCopy;

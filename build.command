@@ -13,12 +13,15 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 if [[ "$#" -gt 0 && "$1" == "--test" ]]; then
     xcrun clang -Wall -O2 -fobjc-arc -Imac tests/Offline.m "$scratch/chat.o" -framework Foundation -o "$scratch/offline"
     "$scratch/offline"
-    xcrun clang -Wall -O1 -fobjc-arc -DAC_OFFLINE_TEST=1 -Imac tests/ToolFlow.m mac/Resources.m mac/ToolPanels.m mac/ToolResults.m \
+    xcrun clang -Wall -O1 -fobjc-arc -DAC_OFFLINE_TEST=1 -Imac tests/ToolFlow.m mac/MacShell.m mac/Resources.m mac/ToolPanels.m mac/ToolResults.m \
         -framework Cocoa -framework ImageIO -framework UniformTypeIdentifiers -o "$scratch/tool-flow"
     AC_TEST_FOLDER="$scratch/tool-fixtures" "$scratch/tool-flow"
+    xcrun clang -Wall -O1 -fobjc-arc -DAC_OFFLINE_TEST=1 -Imac tests/LocalShell.m mac/{MacShell,LocalTurn,Resources,ToolPanels,ToolResults}.m \
+        -framework Cocoa -framework ImageIO -framework UniformTypeIdentifiers -o "$scratch/local-shell"
+    AC_TEST_FOLDER="$scratch" "$scratch/local-shell"
     # Supply a private storage root and an NSURLProtocol fixture in test builds only.
     xcrun clang -Wall -O1 -fobjc-arc -DAC_OFFLINE_TEST=1 -Imac tests/MockNetwork.m mac/Shell.m mac/History.m mac/Toolchain.m \
-        mac/MCP.m mac/Transport.m mac/Resources.m mac/ToolPanels.m mac/ToolResults.m "$scratch/chat.o" -framework Cocoa -framework WebKit -framework Security -framework ImageIO -framework UniformTypeIdentifiers -o "$scratch/test-server"
+        mac/MCP.m mac/MacShell.m mac/LocalTurn.m mac/Transport.m mac/Resources.m mac/ToolPanels.m mac/ToolResults.m "$scratch/chat.o" -framework Cocoa -framework WebKit -framework Security -framework ImageIO -framework UniformTypeIdentifiers -o "$scratch/test-server"
     AC_TEST_FOLDER="$scratch/jobs" python3 -B tests/Bridge.py "$scratch/test-server" "$scratch/jobs"
     exit 0
 fi
