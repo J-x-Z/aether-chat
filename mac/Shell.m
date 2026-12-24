@@ -175,6 +175,8 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     self.locked=[chat[@"working"] boolValue]; self.busy=[state[@"busy"] unsignedLongLongValue]!=0;
     ACResources *resources=self.contexts[identifier];
     state[@"resources"]=resources.summary?:@{};
+    NSDictionary *checkpoint=[self.transport checkpointFor:identifier.unsignedLongLongValue];
+    if (checkpoint) state[@"checkpoint"]=checkpoint;
     state[@"localActivity"]=[self.transport localActivityFor:identifier.unsignedLongLongValue]?:@"";
     state[@"gate"]=[self.transport permissionFor:identifier.unsignedLongLongValue].ticket?:@"";
     [self emit:@{@"type":@"state",@"value":state}];
@@ -191,6 +193,28 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
         ac_refresh(self.app);return;
     }
     if (self.window.attachedSheet) return;
+    if ([op isEqual:@"decision"]) {
+        [self.transport decide:ACText(msg[@"choice"]) chat:key.unsignedLongLongValue ticket:ACText(msg[@"ticket"])];
+        return;
+    }
+    if ([op isEqual:@"answer"]) {
+        ACPermission *gate=[self.transport permissionFor:key.unsignedLongLongValue];
+        if (self.busy || self.locked || !self.keys.mode || !gate.questions.count || ![gate.ticket isEqual:msg[@"ticket"]]) {
+            mac_note("提问已过期或有其他任务正在提交。");return;
+        }
+        NSArray *answers=ACList(msg[@"answers"]);
+        NSDictionary *body=[gate reply:answers];
+        if (!body) {mac_note("请回答每个问题。");return;}
+        NSUInteger mask=[self.turns.lastObject[@"toolMask"] unsignedIntegerValue];
+        if (((mask&32)!=0)!=self.contexts[key].local.active) {mac_note("本机权限已改变，请直接发送新消息。");return;}
+        NSData *choose=ACJSON(@{@"action":@"effort",@"effort":self.turns.lastObject[@"effort"]});
+        ac_action(self.app,choose.bytes,choose.length);
+        self.continuation=body;
+        NSData *reply=ACJSON(@{@"action":@"send",@"id":key,@"text":[answers componentsJoinedByString:@"\n"],@"toolMask":@(mask)});
+        ac_action(self.app,reply.bytes,reply.length);
+        self.continuation=nil;
+        return;
+    }
     if ([op isEqual:@"result"]) {
         if (![msg[@"turn"] isKindOfClass:NSNumber.class]||![msg[@"index"] isKindOfClass:NSNumber.class]) return;
         NSUInteger n=[msg[@"turn"] unsignedIntegerValue], index=[msg[@"index"] unsignedIntegerValue];
@@ -229,6 +253,9 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
     if (self.locked) { mac_note("请等本轮结束后再调整附件和服务。");return; }
     ACResources *r=self.contexts[key];
     if (!r) { r=[ACResources new];self.contexts[key]=r; }
+    if ([op isEqual:@"budget"] && [@[@25,@50,@100,@200] containsObject:msg[@"value"]?:@0]) {
+        r.budgetCents=[msg[@"value"] unsignedIntegerValue];ac_refresh(self.app);return;
+    }
     if ([op isEqual:@"localOn"] || [op isEqual:@"directory"]) {
         [r configure:op inWindow:self.window changed:^(NSString *note){
             if (![self.visible isEqual:key] || self.contexts[key]!=r || self.locked) {
@@ -310,8 +337,7 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
         return;
     }
     NSDictionary *links = @{@"studio":@"https://fallenstar.studio/",
-                            @"usage":@"https://platform.openai.com/usage",
-                            @"credits":@"https://platform.openai.com/settings/organization/billing/credit-grants"};
+                            @"updates":@"https://github.com/J-x-Z/aether-chat/releases/latest"};
     if (links[action]) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:links[action]]]; return;
     }
@@ -324,6 +350,7 @@ static NSMenu *submenu(NSMenu *main, NSString *title) {
 }
 @end
 
+int32_t mac_platform(void) { return ACBridge?0:1; }
 int32_t mac_run(ACApp app) {
     @autoreleasepool {
         NSArray *args = NSProcessInfo.processInfo.arguments;

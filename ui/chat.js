@@ -57,7 +57,11 @@ const efforts = [
     ["low","Low","较快回应"]
 ];
 const label = id => efforts.find(x=>x[0]===id)?.[1] || id;
-function post(action,data={}) { window.webkit.messageHandlers.chat.postMessage({action,...data}); }
+const windowsHost=!!window.chrome?.webview;
+function post(action,data={}) {
+    if(windowsHost) window.chrome.webview.postMessage({action,...data});
+    else window.webkit.messageHandlers.chat.postMessage({action,...data});
+}
 function button(text,name,action,cls="") {
     const node=el("button",cls);
     if (name) node.append(icon(name));
@@ -181,7 +185,7 @@ function threadMenu(anchor,chat) {
     }));
     const remove=button("删除对话","trash",()=>{
         if (chat.working) {note("请先停止生成，再删除这条对话。");return;}
-        form({title:"删除这条对话？",message:"将从这台 Mac 永久删除「"+chat.title+"」及其消息。",danger:true,
+        form({title:"删除这条对话？",message:"将从此设备永久删除「"+chat.title+"」及其消息。",danger:true,
             confirm:"删除",done:()=>post("delete",{id})});
     },"danger");
     openMenu(anchor,"",[rename,remove]);
@@ -222,7 +226,8 @@ function usageView(turn, section, byline, index) {
     const key=selected()+"-"+index;
     const panel=el("div","meter");
     panel.id="meter-"+index;
-    const caption=isCount(turn.total)?formatCount(turn.total)+" tokens":hasUsage?"用量明细":"速率余量";
+    const meter=meterFor(turn);
+    const caption=isCount(turn.total)?formatCount(turn.total)+" tokens"+(meter?" · ≈"+money(meter.cost):""):hasUsage?"用量明细":"速率余量";
     const toggle=button(caption,"chart",()=>{
         panel.hidden=!panel.hidden;
         if(panel.hidden) expandedUsage.delete(key); else expandedUsage.add(key);
@@ -249,6 +254,11 @@ function usageView(turn, section, byline, index) {
             grid.append(item);
         }
         panel.append(grid);
+        if(meter) {
+            const basis=meter.legacy?"旧版本仅有合计，按短上下文估算。":(meter.partial?"部分请求缺少统计。":"");
+            const tip=el("p","cost-tip",basis+(meter.requests?meter.requests+" 次请求。":"")+costExplanation);
+            panel.append(tip);
+        }
     } else panel.append(el("div","meter-absent","此回复未返回 token 用量。"));
     if(limits.length) {
         const rate=el("div","meter-rate");
@@ -274,6 +284,7 @@ function turnView(turn,last,index) {
     section.append(byline);
     const local=!!(turn.toolMask&32);
     if(!pending || local || turn.effort==="persistent") usageView(turn,section,byline,index);
+    showProgress(turn,index,section,pending);
     if(pending && local) {
         section.append(el("div","background-info local-activity",current.localActivity||"正在准备本机工具…"));
     } else if(pending && turn.effort==="persistent") {
@@ -290,12 +301,13 @@ function turnView(turn,last,index) {
     } else if (turn.a) answer.append(markdown(turn.a));
     if (turn.a || pending) section.append(answer);
     if(!pending) renderResults(turn,index,section,answer,last);
+    if(last) requestButton(section);
     if(turn.note) {
         const note=el("div","warning");
-        note.append(el("span","",turn.note));
+        const legacy=local&&turn.status===37&&turnCards(turn).some(c=>c?.kind==="code"&&c.name==="本机 Shell · 64 条命令");
+        note.append(el("span","",legacy?"旧版本已执行 64 条本机命令后中断。请检查记录，已完成的修改仍然有效。":turn.note));
         if (last) {
             if(turn.status===7||turn.status===19) note.append(button("更新密钥","key",()=>post("key")));
-            if(turn.status===9||turn.status===20) note.append(button("查看用量","chart",()=>post("usage")));
             if(local && turn.details) note.append(el("span","","重试可能再次执行命令，请先核对本机更改。"));
             note.append(button("重试","retry",()=>post("retry",{id:selected(),toolMask:toolMask()})));
         }
@@ -347,6 +359,7 @@ function render(state) {
     closeMenu();
     const prev=selected(), oldHeight=scrollView.scrollTop;
     const id=state.chat?.id||0, changed=id!==prev;
+    const justFinished=!changed&&generating()&&!state.chat?.working;
     const stick=changed || state.sent || nearEnd() || (!generating() && state.chat?.working);
     if(state.sent) {
         drafts.delete(prev); input.value="";
@@ -367,7 +380,7 @@ function render(state) {
     $("effortLabel").textContent=label(state.effort);
     $("keyLabel").textContent=state.key?"API 密钥":"设置 API 密钥";
     $("key").classList.toggle("set",!!state.key);
-    $("key").title=["设置 OpenAI API 密钥","仅本次使用，点击管理","已保存到本机钥匙串，点击管理"][state.key];
+    $("key").title=["设置 OpenAI API 密钥","仅本次使用，点击管理",windowsHost?"已保存到 Windows 凭据管理器，点击管理":"已保存到本机钥匙串，点击管理"][state.key];
     if(state.sent) { $("search").value=""; $("list").scrollTop=0; }
     list();
     if (pendingFrame) cancelAnimationFrame(pendingFrame);
@@ -376,7 +389,8 @@ function render(state) {
     $("messages").replaceChildren(...turns.map((t,i)=>turnView(t,i===turns.length-1,i)));
     resizeInput();
     if(stick) bottom(); else {scrollView.scrollTop=oldHeight; updateJump();}
-    if((changed || state.sent) && !dialog.open) input.focus({preventScroll:true});
+    if((changed || state.sent) && !dialog.open && !requestBox.open) input.focus({preventScroll:true});
+    syncRequest(changed,justFinished);
 }
 function delta(event) {
     if(event.id!==selected() || !streamingNode) return;
@@ -389,12 +403,12 @@ function delta(event) {
     });
 }
 function newChat() {
-    if(dialog.open||$("toolPanel").open) return;
+    if(dialog.open||$("toolPanel").open||requestBox.open) return;
     closeMenu(); $("search").value="";
     post("new"); input.focus();
 }
 function openSearch() {
-    if(dialog.open||$("toolPanel").open) return;
+    if(dialog.open||$("toolPanel").open||requestBox.open) return;
     closeMenu(); $("layout").classList.remove("fold"); $("search").focus(); $("search").select();
 }
 function toggleSidebar() {
@@ -419,8 +433,6 @@ function submit() {
 $("new").onclick=newChat;
 $("toggle").onclick=toggleSidebar;
 $("key").onclick=()=>post("key");
-$("usage").onclick=()=>post("usage");
-$("credits").onclick=()=>post("credits");
 $("studio").onclick=()=>post("studio");
 $("search").oninput=list;
 $("search").onkeydown=e=>{
@@ -462,4 +474,4 @@ document.addEventListener("keydown",e=>{
     }
 });
 window.addEventListener("resize",()=>{closeMenu();resizeInput();});
-// tools.js installs the attachment and result handlers before the first snapshot.
+// agent.js installs the attachment and result handlers before the first snapshot.

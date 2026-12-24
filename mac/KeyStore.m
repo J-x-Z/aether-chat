@@ -3,7 +3,7 @@
 
 static NSDictionary *query(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-             (__bridge id)kSecAttrService: @"local.aetherlang.AetherChat.openai.v4",
+             (__bridge id)kSecAttrService: @"local.aetherlang.AetherChat.openai.v5",
              (__bridge id)kSecAttrAccount: @"OpenAI API"};
 }
 
@@ -50,7 +50,7 @@ static NSDictionary *query(void) {
 - (BOOL)store:(NSString *)value {
     NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *fields = @{(__bridge id)kSecValueData:data,
-                             (__bridge id)kSecAttrLabel:@"Aether Chat 1.4 · OpenAI API"};
+                             (__bridge id)kSecAttrLabel:@"Aether Chat 1.5 · OpenAI API"};
     OSStatus r = SecItemUpdate((__bridge CFDictionaryRef)query(), (__bridge CFDictionaryRef)fields);
     if (r == errSecItemNotFound) {
         NSMutableDictionary *q = query().mutableCopy;

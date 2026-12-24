@@ -29,7 +29,7 @@ static NSArray *versions(void) {
     return @[@"2025-11-25",@"2025-06-18",@"2025-03-26",@"2024-11-05"];
 }
 static NSDictionary *identity(void) {
-    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.4.0",
+    return @{@"name":@"aether_chat", @"version":NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"]?:@"1.5.0",
              @"title":@"Aether Chat · GPT-6.3 Astra"};
 }
 static NSDictionary *tool(NSString *name, NSString *description, NSDictionary *fields, NSArray *required, BOOL readOnly) {

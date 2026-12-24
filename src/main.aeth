@@ -11,6 +11,7 @@ use tools::{allowed, MAC};
 use guidance::{guidance, cocoa_selected};
 use usage::{Counters, read_limits, read_usage};
 use chat::LOCAL_ERROR;
+use agent::{price, pause_due};
 use json::json_get;
 use astra::{level, effort_name, PERSISTENT};
 
@@ -185,7 +186,12 @@ fn send(app: *App, text: Bytes, retry: bool, flags: u64) {
     if fresh { c = chat_new(new_id(app)); }
     if c == 0 as *Chat { mac_note(explanation(MEMORY)); return; }
     let mut body: Writer = writer();
-    let result: i32 = submit(app, c, q, retry, flags, &mut body as *Writer);
+    // A retry must not erase the receipt for work already performed.
+    let mut replace: bool = retry;
+    if retry && ((latest(c).tools & MAC) != 0 || latest(c).meter.total.known) {
+        replace = false;
+    }
+    let result: i32 = submit(app, c, q, replace, flags, &mut body as *Writer);
     release(&mut body as *Writer);
     if result != PENDING {
         if fresh { free_chat(c); }
@@ -261,16 +267,19 @@ pub fn ac_explanation(code: i32) -> *u8 { explanation(code) }
 // A multi-call local turn keeps one visible answer and one cumulative meter.
 #[no_mangle]
 pub fn ac_local_progress(app: *App, id: u64, data: *u8, n: u64) {
-    if app.active == 0 as *Chat || app.active.id != id || n > 524288 { return; }
-    let t: *Turn = latest(app.active);
-    if (t.tools & MAC) == 0 { return; }
+    if n > 524288 { return; }
+    let c: *Chat = find_chat(app, id);
+    if c == 0 as *Chat || latest(c).status != PENDING { return; }
+    let t: *Turn = latest(c);
     let d: JsonInput = json_decode_bytes(data, n);
     if d.code != 0 { return; }
     read_usage(&mut t.meter as *Counters, json_get(d.doc.root,"usage"));
     let details: Bytes = field(d.doc.root,"ac_details");
     if details.len > 0 && details.len <= 200000 { assign(&mut t.details as *Vec<u8>, details); }
+    let save: bool = number(d.doc.root, "checkpoint") == 1;
     json_free(d.doc);
-    render(app, false);
+    if save { persist(c); }
+    if app.selected == c { render(app, false); }
 }
 #[no_mangle]
 pub fn ac_limits(app: *App, data: *u8, n: u64) {
@@ -355,6 +364,15 @@ pub fn ac_quit(app: *App) {
     }
 }
 
+#[no_mangle]
+pub fn ac_price(input: u64, cached: u64, output: u64) -> u64 {
+    price(input, cached, output)
+}
+#[no_mangle]
+pub fn ac_pause(cost: u64, rounds: u64, commands: u64, cents: u64) -> i32 {
+    if pause_due(cost, rounds, commands, cents) { return 1; }
+    0
+}
 #[no_mangle]
 pub fn ac_sky(seconds: f64, out: *f32, capacity: u64) -> i32 {
     sample_sky(seconds, out, capacity, false)

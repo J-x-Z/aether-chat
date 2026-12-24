@@ -90,10 +90,11 @@ function drawOptions() {
     const localButtons=r.local?buttons(action("更改目录…",()=>{panel.close();workspace("directory");}),
         button("关闭","",()=>workspace("localOff"),"small-action local-disable")):
         action("开启…",()=>{panel.close();workspace("localOn");});
-    const localRow=toolRow("desktop","本机完全访问",r.local?"已开启 · 起始目录 "+r.directory:"在此 Mac 上以当前账号执行命令",localButtons);
+    const localRow=toolRow("desktop","本机完全访问",r.local?"已开启 · 起始目录 "+r.directory:windowsHost?"在此电脑上以当前账号执行 PowerShell":"在此 Mac 上以当前账号执行命令",localButtons);
     localRow.classList.add("local-option");
     if(r.local) localRow.classList.add("enabled");
     basics.append(localRow);
+    if(r.local) basics.append(budgetRow(r));
     const compute=el("div","compute-choice");
     for(const [id,name] of [[0,"关闭"],[2,"代码解释器"],[4,"托管 Shell"]]) {
         const b=button(name,"",()=>setMask((mask&~6)|id));
@@ -112,7 +113,7 @@ function drawOptions() {
         buttons(action("OpenAI 文档",()=>workspace("docs")),action("自定义",()=>chooseResource("mcp")))));
     peers.append(toolRow("search","工具搜索",r.server?"按需发现该服务器的工具":"连接 MCP 后可用",
         toggle("工具搜索",!!r.server&&r.deferred,()=>workspace("defer",{value:!r.deferred}),!r.server||generating())));
-    const text=r.server?"MCP 会在云端保存本轮响应。每次向远程服务发送参数前都需确认。":"";
+    const text=(r.local?" 本机执行每 10 次请求或 16 条命令也会暂停，单次请求可能超过费用提醒值。":"")+(r.server?"MCP 会在云端保存本轮响应。每次向远程服务发送参数前都需确认。":"");
     content.append(el("div","tool-info","附件在发送时上传到 OpenAI，2 天后过期。临时索引在最后使用 1 天后过期。"+text));
     if(focused) [...content.querySelectorAll("button")].find(b=>b.getAttribute("aria-label")===focused)?.focus({preventScroll:true});
 }
@@ -198,4 +199,4 @@ function renderResults(turn,n,section,answer,last) {
     if(sources.childElementCount)section.append(sources);
     if(output.childElementCount)section.append(output);
 }
-post("ready");
+// agent.js sends ready once the dialog handlers are in place.

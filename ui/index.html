@@ -7,9 +7,11 @@
 <title>Aether Chat</title>
 <link rel="stylesheet" href="chat.css">
 <link rel="stylesheet" href="tools.css">
+<link rel="stylesheet" href="agent.css">
 <script defer src="format.js"></script>
 <script defer src="chat.js"></script>
 <script defer src="tools.js"></script>
+<script defer src="agent.js"></script>
 <script defer src="sky.js"></script>
 </head>
 <body>
@@ -25,8 +27,7 @@
       <div id="list"></div>
     </section>
     <div class="side-foot">
-      <button class="side-row" id="usage" title="打开 OpenAI 用量统计"><span data-icon="chart"></span>用量统计<span data-icon="external"></span></button>
-      <button class="side-row" id="credits" title="在 OpenAI 平台查看赠送额度和到期时间"><span data-icon="coins"></span>赠送额度<span data-icon="external"></span></button>
+      <button class="side-row" id="updates" title="打开 GitHub 最新正式版"><span data-icon="down"></span>检查更新<kbd>1.5.0</kbd></button>
       <button class="side-row" id="studio" title="在浏览器中打开 Fallenstar.Studio 官网" aria-label="Fallenstar.Studio 官网"><span data-icon="star"></span>Fallenstar.Studio<span data-icon="external"></span></button>
     </div>
   </aside>
@@ -91,6 +92,7 @@
     <div class="actions"><button type="button" id="cancel">取消</button><button type="submit" id="confirm">确定</button></div>
   </form>
 </dialog>
+<dialog id="requestBox" aria-label="Astra 交互"></dialog>
 <div id="toast" role="status" hidden></div>
 </body>
 </html>

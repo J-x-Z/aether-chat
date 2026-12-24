@@ -102,6 +102,19 @@ static NSString *trim(NSString *s) { return [s stringByTrimmingCharactersInSet:N
 @end
 
 @implementation ACPermission
+- (NSDictionary *)reply:(NSArray *)answers {
+    if (!self.questions.count || self.questions.count!=answers.count || !ACIdentifier(self.callID,@"call_") ||
+        !ACIdentifier(self.responseID,@"resp_") || !self.request) return nil;
+    for (id a in answers) if (!trim(ACText(a)).length || ACText(a).length>3000) return nil;
+    NSMutableDictionary *body=self.request.mutableCopy;
+    NSMutableArray *input=ACList(body[@"input"]).mutableCopy;
+    if ([body[@"store"] boolValue]) {body[@"previous_response_id"]=self.responseID;[input removeAllObjects];}
+    [input addObjectsFromArray:self.pendingResults?:@[]];
+    NSString *s=[[NSString alloc] initWithData:ACJSON(@{@"answers":answers}) encoding:NSUTF8StringEncoding];
+    [input addObject:@{@"type":@"function_call_output",@"call_id":self.callID,@"output":s}];
+    body[@"input"]=input;
+    return body;
+}
 - (void)decideInWindow:(NSWindow *)window completion:(void (^)(NSDictionary *,NSString *))done {
     if (!self.calls.count || !ACIdentifier(self.responseID,@"resp_") || window.attachedSheet) return;
     [self ask:0 inWindow:window decisions:[NSMutableArray new] done:done];

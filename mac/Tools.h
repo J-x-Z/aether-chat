@@ -18,6 +18,7 @@
 @property(nonatomic,copy) NSString *vectorID, *indexID, *indexFingerprint;
 @property(nonatomic,copy) NSString *endpoint, *accessToken;
 @property(nonatomic) BOOL deferred;
+@property(nonatomic) NSUInteger budgetCents;
 @property(nonatomic,strong) ACMacGrant *local;
 - (BOOL)hasResources;
 - (NSDictionary *)summary;
@@ -48,10 +49,13 @@ typedef void (^ACPrepared)(NSDictionary *body,NSString *error);
 @interface ACPermission : NSObject
 @property(nonatomic,copy) NSString *ticket, *responseID;
 @property(nonatomic,copy) NSDictionary *request;
-@property(nonatomic,copy) NSArray *calls, *pendingResults;
+@property(nonatomic,copy) NSArray *calls, *pendingResults, *questions;
+@property(nonatomic,copy) NSString *callID;
+- (NSDictionary *)reply:(NSArray *)answers;
 - (void)decideInWindow:(NSWindow *)window completion:(void (^)(NSDictionary *payload,NSString *label))done;
 @end
 
+NSArray *ACActivityCards(NSDictionary *response);
 @interface ACOutput : NSObject
 @property(nonatomic,copy) NSDictionary *request;
 @property(nonatomic,strong) ACPermission *permission;

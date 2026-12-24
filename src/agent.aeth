@@ -1,0 +1,31 @@
+// Desktop-only policy. The stdio review bridge has no user to answer
+// questions, and never receives the interactive function or a local grant.
+use wire::{Writer, raw};
+extern "C" {
+    fn mac_platform() -> i32;
+}
+pub fn desktop() -> bool { mac_platform() != 0 }
+pub fn windows() -> bool { mac_platform() == 2 }
+
+pub fn question(w: *Writer) {
+    raw(w, "{\"type\":\"function\",\"name\":\"request_user_input\",\"strict\":true,");
+    raw(w, "\"description\":\"Ask the user for a decision before proceeding. Pause after this call. Supply 1 to 3 short questions, each with 0 to 4 short choices. Never ask for secrets.\",");
+    raw(w, "\"parameters\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"questions\"],\"properties\":{");
+    raw(w, "\"questions\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":3,\"items\":{\"type\":\"object\",\"additionalProperties\":false,");
+    raw(w, "\"required\":[\"question\",\"options\"],\"properties\":{\"question\":{\"type\":\"string\"},\"options\":{\"type\":\"array\",\"maxItems\":4,\"items\":{\"type\":\"string\"}}}}}}}}");
+}
+
+// Standard text rates, December 2026. Units are 1/10 of a microdollar.
+// Price each Responses call separately: the long tier is not determined
+// by the sum of the calls. Reasoning tokens are already in output.
+pub fn price(input: u64, cached: u64, output: u64) -> u64 {
+    if input > 1000000000 || output > 1000000000 || cached > input { return 0; }
+    if input > 272000 { return (input - cached) * 160 + cached * 8 + output * 600; }
+    (input - cached) * 80 + cached * 4 + output * 400
+}
+// This is a checkpoint, not a hard termination or an exact spending cap.
+// Always pause a long tool loop even if the server omits usage.
+pub fn pause_due(cost: u64, rounds: u64, commands: u64, cents: u64) -> bool {
+    let interval: u64 = if cents == 25 || cents == 100 || cents == 200 { cents } else { 50 };
+    cost >= interval * 100000 || rounds >= 10 || commands >= 16
+}

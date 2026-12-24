@@ -23,6 +23,10 @@
     ACOutput *_current;
     ACMacGrant *_grant;
     ACLocalTurn *_localRun;
+    NSUInteger _budgetCents;
+    BOOL _commentary;
+    NSMutableString *_summaryText,*_progressText;
+    double _lastUpdate;
     NSMutableDictionary<NSNumber *,ACPermission *> *_permissions;
     BOOL _collectingTools;
     NSArray<NSString *> *_toolNames;
@@ -55,6 +59,11 @@
 - (void)saveFile:(NSDictionary *)file window:(NSWindow *)window { ACSaveContainerFile(file,window,_session,_keys); }
 - (NSData *)clean:(NSData *)data output:(ACOutput *)output {
     NSData *result=[output clean:data];
+    NSDictionary *value=ACDict(ACDecode(result));
+    if ([@[@"queued",@"in_progress"] containsObject:value[@"status"]?:@""]) {
+        NSArray *parts=ACActivityCards(ACDict(ACDecode(data)));
+        if (parts.count) [self publishActivity:parts chat:output.chat];
+    }
     if (output.permission) {
         _permissions[@(output.chat)]=output.permission;
         output.permission=nil;
@@ -63,9 +72,35 @@
     if (![@[@"queued",@"in_progress"] containsObject:status]) output.request=nil;
     return result;
 }
+- (void)publishActivity:(NSArray *)parts chat:(uint64_t)chat {
+    NSString *s=[[NSString alloc] initWithData:ACJSON(parts) encoding:NSUTF8StringEncoding];
+    NSData *note=ACJSON(@{@"ac_details":s});
+    ac_local_progress(_app,chat,note.bytes,note.length);
+}
 - (NSData *)compact:(NSData *)frame {
     NSDictionary *item=ACDict(ACDecode(frame));
     NSString *event=ACText(item[@"type"]);
+    if ([event isEqual:@"response.output_item.added"]) _commentary=[ACDict(item[@"item"])[@"phase"] isEqual:@"commentary"];
+    BOOL summary=[event isEqual:@"response.reasoning_summary_text.delta"];
+    if (summary || (_commentary && [event isEqual:@"response.output_text.delta"])) {
+        NSMutableString *target=summary?_summaryText:_progressText;
+        NSString *chunk=ACText(item[@"delta"]);
+        if (chunk.length && target.length+chunk.length<=12000) [target appendString:chunk];
+        // mac_compact runs inside the AetherLang SSE parser. Return to the
+        // event loop before publishing a progress snapshot.
+        double now=NSProcessInfo.processInfo.systemUptime;
+        if (now-_lastUpdate>.18) {
+            _lastUpdate=now;
+            ACOutput *current=_current;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (current!=self->_current || !self->_task) return;
+                NSMutableArray *parts=[NSMutableArray new];
+                if (self->_summaryText.length) [parts addObject:@{@"kind":@"reasoning",@"text":self->_summaryText}];
+                if (self->_progressText.length) [parts addObject:@{@"kind":@"progress",@"text":self->_progressText}];
+                if (parts.count) [self publishActivity:parts chat:current.chat];
+            });
+        }
+    }
     if ([@[@"response.completed",@"response.failed",@"response.incomplete"] containsObject:event]) {
         NSData *bytes=[self clean:ACJSON(ACDict(item[@"response"])) output:_current];
         return ACJSON(@{@"type":event,@"response":ACDict(ACDecode(bytes))});
@@ -78,6 +113,8 @@
     [self forget:chat];
     _current=[ACOutput new]; _current.chat=chat;
     _grant=resources.local.active?resources.local:nil;
+    _budgetCents=resources.budgetCents?:50;
+    _commentary=NO;_lastUpdate=0;_summaryText=[NSMutableString new];_progressText=[NSMutableString new];
     NSDictionary *base=ACDict(ACDecode(body));
     if (continuation) { [self submit:continuation]; return; }
     if (!resources.hasResources) { [self submit:base];return; }
@@ -108,15 +145,17 @@
         [names addObject:name];
     }
     _toolNames=names;
-    for (NSDictionary *t in tools) if ([t[@"type"] isEqual:@"mcp"]) {
+    for (NSDictionary *t in tools) if ([t[@"type"] isEqual:@"mcp"] || [t[@"name"] isEqual:@"request_user_input"]) {
         NSMutableDictionary *params=body.mutableCopy;
-        [params removeObjectsForKeys:@[@"input",@"previous_response_id"]];
+        if ([params[@"store"] boolValue]) [params removeObjectForKey:@"input"];
+        [params removeObjectForKey:@"previous_response_id"];
         _current.request=params;
     }
     if (!body.count || ![body[@"model"] isEqual:@"gpt-6.3-astra"]) { ac_end(_app,400,NULL,0);return; }
     if (_grant || [_toolNames containsObject:@"local"]) {
         if (!_grant.active || ![_toolNames containsObject:@"local"]) { _grant=nil; ac_end(_app,-6,NULL,0); return; }
         _localRun=[[ACLocalTurn alloc] initWithChat:_current.chat grant:_grant keys:_keys session:_session output:_current];
+        _localRun.budgetCents=_budgetCents;
         __weak Transport *weak=self;
         __weak ACLocalTurn *turn=_localRun;
         [_localRun start:body progress:^(NSString *activity,NSDictionary *partial,NSHTTPURLResponse *response){
@@ -150,6 +189,12 @@
 }
 - (NSString *)localActivityFor:(uint64_t)chat {
     return _localRun.chat==chat?_localRun.activity:nil;
+}
+- (NSDictionary *)checkpointFor:(uint64_t)chat {
+    return _localRun.chat==chat?_localRun.checkpoint:nil;
+}
+- (void)decide:(NSString *)choice chat:(uint64_t)chat ticket:(NSString *)ticket {
+    if (_localRun.chat==chat) [_localRun decide:choice ticket:ticket];
 }
 - (void)revokeLocal:(uint64_t)chat {
     [self forget:chat];
@@ -278,7 +323,7 @@
     if (status==400 || status==424 || status==502) {
         NSDictionary *e=ACDict(ACDict(ACDecode(data))[@"error"]);
         NSString *param=ACText(e[@"param"]);
-        NSString *key=(status==424 && _current.request)?@"client_mcp_failed":ACRejectionCode(param,_toolNames);
+        NSString *key=(status==424 && [_toolNames containsObject:@"mcp"])?@"client_mcp_failed":ACRejectionCode(param,_toolNames);
         if (key) {
             data=ACJSON(@{@"error":@{@"code":key}}); status=400;
         }

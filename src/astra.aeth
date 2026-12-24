@@ -2,6 +2,7 @@
 // substitution is performed. Persistent is a separate protocol, not an effort.
 use bytes::Bytes;
 use tools::{add_tools, MAC};
+use agent::desktop;
 use wire::{Writer, raw, quote, lit, eq};
 
 pub const MAX_EFFORT: i32 = 5;
@@ -36,16 +37,28 @@ pub fn persistent_update(w: *Writer) {
 }
 pub fn settings(w: *Writer, e: i32, mask: u64, has_history: bool) {
     raw(w, "{\"model\":\"gpt-6.3-astra\",");
+    if desktop() {
+        if (mask & MAC) != 0 {
+            raw(w, "\"context_management\":[{\"type\":\"compaction\",\"compact_threshold\":32000}],\"max_output_tokens\":8192,");
+        } else {
+            raw(w, "\"max_output_tokens\":16384,");
+        }
+    }
     if e == PERSISTENT {
         // Retain the server response so the app can resume after the Mac sleeps.
         raw(w, "\"background\":true,\"store\":true");
-        if !has_history { raw(w, ","); persistent(w); }
+        if !has_history {
+            if desktop() {
+                raw(w, ",\"reasoning\":{\"summary\":\"auto\",\"experimental\":{\"persistent\":{\"deadline\":\"24h\"}}}");
+            } else { raw(w, ","); persistent(w); }
+        } else if desktop() { raw(w, ",\"reasoning\":{\"summary\":\"auto\"}"); }
     } else if e >= 1 && e <= MAX_EFFORT {
         // Local shell continuations submit a result against the stored ID.
         if (mask & MAC) != 0 { raw(w, "\"store\":true,"); }
         else { raw(w, "\"stream\":true,\"store\":false,"); }
         raw(w, "\"reasoning\":{\"effort\":");
-        quote(w, lit(effort_name(e))); raw(w, "}");
+        quote(w, lit(effort_name(e)));
+        if desktop() { raw(w, ",\"summary\":\"auto\""); } raw(w, "}");
     } else { w.ok = false; }
     add_tools(w, mask, e == PERSISTENT && !has_history);
 }

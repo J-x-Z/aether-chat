@@ -12,6 +12,8 @@
 - (void)stop;
 - (NSString *)localActivityFor:(uint64_t)chat;
 - (void)revokeLocal:(uint64_t)chat;
+- (NSDictionary *)checkpointFor:(uint64_t)chat;
+- (void)decide:(NSString *)choice chat:(uint64_t)chat ticket:(NSString *)ticket;
 - (void)watch:(uint64_t)chat response:(NSString *)responseID;
 - (void)cancelJob:(uint64_t)chat;
 @end

@@ -108,6 +108,20 @@ int main(void) {
         NSData *d=[out clean:ACJSON(@{@"id":@"resp_test",@"status":@"completed",@"output":@[approval]})];
         NSString *display=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
         assert(out.permission && [display containsString:@"approval"] && ![display containsString:@"private-arguments"] && ![display containsString:@"dummy"]);
+        ACOutput *dialog=[ACOutput new];dialog.request=@{@"store":@YES};
+        NSDictionary *ask=@{@"type":@"function_call",@"name":@"request_user_input",@"call_id":@"call_pick",
+            @"arguments":@"{\"questions\":[{\"question\":\"Pick a color?\",\"options\":[\"Red\",\"Blue\"]}]}"};
+        NSArray *items=@[@{@"type":@"reasoning",@"summary":@[@{@"type":@"summary_text",@"text":@"Visible summary"}],
+            @"content":@[@{@"text":@"hidden-content"}],@"encrypted_content":@"opaque-value"},
+            @{@"type":@"message",@"phase":@"commentary",@"content":@[@{@"type":@"output_text",@"text":@"Visible progress"}]},ask];
+        NSString *result=[[NSString alloc] initWithData:[dialog clean:ACJSON(@{@"id":@"resp_pick",@"status":@"completed",@"output":items})] encoding:NSUTF8StringEncoding];
+        assert([result containsString:@"Visible progress"] && [result containsString:@"Visible summary"]);
+        assert(![result containsString:@"hidden-content"] && ![result containsString:@"opaque-value"]);
+        assert(dialog.permission.questions.count==1 && ![dialog.permission reply:@[]]);
+        NSDictionary *routed=[dialog.permission reply:@[@"Blue"]];
+        assert([routed[@"previous_response_id"] isEqual:@"resp_pick"] && [routed[@"input"][0][@"call_id"] isEqual:@"call_pick"]);
+        assert([routed[@"input"][0][@"type"] isEqual:@"function_call_output"] && [routed[@"input"][0][@"output"] containsString:@"Blue"]);
+        puts("PASS  Visible summaries and commentary, no opaque content, validated question and returned selection");
         // One synthetic PNG. It must never enter the JSON persisted for a turn.
         NSString *png=@"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a3sAAAAASUVORK5CYII=";
         out=[ACOutput new];out.chat=19;

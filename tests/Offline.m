@@ -4,6 +4,8 @@
 #import "Aether.h"
 #include <assert.h>
 
+static int platform;
+int32_t mac_platform(void) {return platform;}
 const char *mac_toolchain(void) { return "aethc 0.3.1"; }
 const char *mac_cocoa_way(void) { return "Cocoa-Way isolated skill"; }
 static ACApp app;
@@ -242,6 +244,7 @@ int32_t mac_run(ACApp handle) {
         act(@{@"action":@"effort",@"effort":@"max"});
         act(@{@"action":@"retry",@"id":localID,@"toolMask":@32});
         assert([body[@"store"] boolValue] && !body[@"stream"] && !body[@"background"]);
+        assert([view[@"chat"][@"turns"] count]==2 && [view[@"chat"][@"turns"][0][@"status"] isEqual:@37]);
         end(400,@"{\"error\":{\"code\":\"client_param_local\"}}");status(37);
         puts("PASS  Local shell masks, cumulative usage, stop and no recovery of a local job on restart");
 
@@ -285,6 +288,21 @@ int32_t mac_run(ACApp handle) {
         assert([body[@"tools"][0][@"type"] isEqual:@"clock"] && [body[@"input"] count]==1);
         end(400,@"{}");
         puts("PASS  Persistent replay and retry across upgrades, single clock update, private diagnostics, mode switches");
+        platform=2;
+        act(@{@"action":@"new"});
+        act(@{@"action":@"send",@"id":@0,@"text":@"question",@"toolMask":@32});
+        assert([body[@"reasoning"][@"summary"] isEqual:@"auto"] && [body[@"instructions"] containsString:@"Windows PowerShell"]);
+        assert([body[@"tools"][2][@"name"] isEqual:@"request_user_input"]);
+        assert([body[@"context_management"][0][@"compact_threshold"] isEqual:@32000]);
+        assert(ac_price(100000,90000,1000)==1560000 && ac_price(272001,272000,0)==2176160);
+        assert(!ac_pause(4999999,9,15,50) && ac_pause(5000000,0,0,50) && ac_pause(0,10,0,50));
+        end(200,@"{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"prior answer\"}]}]}");
+        act(@{@"action":@"send",@"id":view[@"chat"][@"id"],@"text":@"next",@"toolMask":@32});
+        assert([body[@"input"] count]==2 && [body[@"input"][0][@"content"] containsString:@"prior answer"]);
+        assert([body[@"input"][1][@"content"] isEqual:@"next"] && [body[@"tools"][0][@"type"] isEqual:@"clock"]);
+        assert([body[@"reasoning"][@"experimental"][@"persistent"][@"deadline"] isEqual:@"24h"]);
+        end(400,@"{}");
+        puts("PASS  Desktop questions, summaries, local compaction, short/long per-request pricing and budget checkpoints");
     }
     return 0;
 }

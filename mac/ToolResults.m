@@ -108,6 +108,43 @@ void ACSaveContainerFile(NSDictionary *file,NSWindow *window,NSURLSession *sessi
     }];
 }
 
+// Only public summaries and user-facing status messages are displayable.
+// Do not pass reasoning content or encrypted items to history or WebKit.
+NSArray *ACActivityCards(NSDictionary *raw) {
+    NSMutableArray *cards=[NSMutableArray new];
+    for (id entry in ACList(raw[@"output"])) {
+        NSDictionary *item=ACDict(entry);
+        BOOL summary=[item[@"type"] isEqual:@"reasoning"];
+        BOOL progress=[item[@"type"] isEqual:@"message"] && [item[@"phase"] isEqual:@"commentary"];
+        if (!summary && !progress) continue;
+        for (id part in ACList(item[summary?@"summary":@"content"])) {
+            NSDictionary *p=ACDict(part);
+            if (![p[@"type"] isEqual:(summary?@"summary_text":@"output_text")]) continue;
+            NSString *s=shortText(p[@"text"],2000);
+            if (s.length) [cards addObject:@{@"kind":summary?@"reasoning":@"progress",@"text":s}];
+            if (cards.count>8) [cards removeObjectAtIndex:0];
+        }
+    }
+    return cards;
+}
+static NSArray *questionsFrom(NSDictionary *call) {
+    if (![call[@"name"] isEqual:@"request_user_input"] || !ACIdentifier(call[@"call_id"],@"call_") ||
+        (call[@"status"] && ![call[@"status"] isEqual:@"completed"])) return nil;
+    NSString *s=ACText(call[@"arguments"]);
+    if (s.length>14000) return nil;
+    NSArray *questions=ACList(ACDict(ACDecode([s dataUsingEncoding:NSUTF8StringEncoding]))[@"questions"]);
+    if (!questions.count || questions.count>3) return nil;
+    NSMutableArray *safe=[NSMutableArray new];
+    for (id item in questions) {
+        NSString *question=ACText(ACDict(item)[@"question"]);
+        NSArray *options=ACList(ACDict(item)[@"options"]);
+        if (!question.length || question.length>900 || options.count>4) return nil;
+        for (id option in options) if (!ACText(option).length || ACText(option).length>360) return nil;
+        [safe addObject:@{@"question":question,@"options":options}];
+    }
+    return safe;
+}
+
 @implementation ACOutput
 - (NSData *)clean:(NSData *)response {
     NSDictionary *raw=ACDict(ACDecode(response));
@@ -121,6 +158,8 @@ void ACSaveContainerFile(NSDictionary *file,NSWindow *window,NSURLSession *sessi
     NSMutableArray *messages=[NSMutableArray new], *cards=[NSMutableArray new], *calls=[NSMutableArray new];
     NSMutableSet *known=[NSMutableSet new];
     NSMutableOrderedSet *used=[NSMutableOrderedSet new];
+    [cards addObjectsFromArray:ACActivityCards(raw)];
+    NSMutableArray *questions=[NSMutableArray new];
     NSString *summary=nil;
     NSDictionary *labels=@{@"web_search_call":@"联网搜索",@"file_search_call":@"文件检索",
         @"code_interpreter_call":@"代码解释器",@"shell_call":@"托管 Shell",@"video_read_call":@"视频理解",
@@ -164,6 +203,8 @@ void ACSaveContainerFile(NSDictionary *file,NSWindow *window,NSURLSession *sessi
                 [cards addObject:@{@"kind":@"issue",@"text":@"未能保存图片，请检查生成状态与磁盘空间。"}];
                 summary=@"图片生成未完成。";
             }
+        } else if ([kind isEqual:@"function_call"] && [item[@"name"] isEqual:@"request_user_input"]) {
+            [questions addObject:item];
         } else if ([kind isEqual:@"mcp_approval_request"]) {
             [calls addObject:item];
         } else if ([kind isEqual:@"mcp_list_tools"] || [kind isEqual:@"mcp_call"]) {
@@ -188,6 +229,35 @@ void ACSaveContainerFile(NSDictionary *file,NSWindow *window,NSURLSession *sessi
             NSString *problem=[labels[kind] stringByAppendingString:@"调用失败"];
             [cards addObject:@{@"kind":@"issue",@"text":problem}];summary=problem;
         }
+    }
+    if (questions.count==1 && [status isEqual:@"completed"]) {
+        NSDictionary *call=questions.firstObject;
+        NSArray *items=questionsFrom(call);
+        if (items.count) {
+            NSMutableArray *lines=[NSMutableArray new];
+            for (NSDictionary *q in items) [lines addObject:q[@"question"]];
+            summary=[lines componentsJoinedByString:@"\n"];
+            NSString *ticket=NSUUID.UUID.UUIDString;
+            if (!calls.count && self.request && ACIdentifier(raw[@"id"],@"resp_")) {
+                ACPermission *gate=[ACPermission new];
+                gate.callID=call[@"call_id"];gate.questions=items;gate.ticket=ticket;gate.responseID=raw[@"id"];
+                NSMutableDictionary *body=self.request.mutableCopy;
+                if (![body[@"store"] boolValue]) {
+                    NSMutableArray *input=ACList(body[@"input"]).mutableCopy;
+                    [input addObject:@{@"type":@"function_call",@"name":@"request_user_input",
+                        @"call_id":gate.callID,@"arguments":call[@"arguments"]}];
+                    body[@"input"]=input;
+                }
+                gate.request=body;
+                self.permission=gate;
+            }
+            [cards insertObject:@{@"kind":@"question",@"questions":items,@"ticket":ticket} atIndex:0];
+        } else summary=@"模型的提问格式无法读取，请让它重新提问。";
+    }
+    if (calls.count && questions.count) {
+        // Never grant a simultaneous MCP request through a question answer.
+        [calls removeAllObjects];
+        [cards addObject:@{@"kind":@"issue",@"text":@"同一轮的远程调用没有执行，请回答后重新请求。"}];
     }
     if (calls.count) {
         NSString *ticket=NSUUID.UUID.UUIDString;

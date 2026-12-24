@@ -6,6 +6,9 @@
 #include <assert.h>
 #include <stdlib.h>
 void mac_note(const char *s) {}
+// Stub only the policy boundary. Offline.m runs the actual AetherLang policy.
+uint64_t ac_price(uint64_t input,uint64_t cached,uint64_t output) {return (input-cached)*80+cached*4+output*400;}
+int32_t ac_pause(uint64_t cost,uint64_t rounds,uint64_t commands,uint64_t cents) {return cost>=cents*100000 || rounds>=10 || commands>=16;}
 @implementation KeyStore
 + (void)disablePromptsForCommandLine {}
 - (BOOL)readFailed {return NO;}
@@ -42,7 +45,21 @@ static NSString *scenario;
     requests++;
     NSMutableDictionary *out=[@{@"id":@"resp_first",@"status":@"completed",@"usage":@{@"input_tokens":@9,@"output_tokens":@2,
         @"total_tokens":@11,@"input_tokens_details":@{@"cached_tokens":@3},@"output_tokens_details":@{@"reasoning_tokens":@1}}} mutableCopy];
-    if ([scenario isEqual:@"duplicate"]) {
+    if ([scenario isEqual:@"sixtyfive"]) {
+        if (requests==1) {
+            NSMutableArray *batch=[NSMutableArray new];
+            for (int n=0;n<65;n++) [batch addObject:@"printf x >> counts"];
+            out[@"output"]=@[shellItem(@"call_many",batch)];
+        } else {
+            assert(requests==2);
+            out[@"id"]=@"resp_last";
+            out[@"output"]=@[@{@"type":@"message",@"content":@[@{@"type":@"output_text",@"text":@"all done"}]}];
+        }
+    } else if ([scenario isEqual:@"budget"]) {
+        assert(requests==1);
+        out[@"usage"]=@{@"input_tokens":@69000,@"output_tokens":@100};
+        out[@"output"]=@[shellItem(@"call_expensive",@[@"printf test"])];
+    } else if ([scenario isEqual:@"duplicate"]) {
         NSDictionary *item=shellItem(@"call_same",@[@"touch forbidden"]);
         out[@"output"]=@[item,item];
     } else if ([scenario isEqual:@"remote"]) {
@@ -117,7 +134,7 @@ int main(void) {
         NSURLSession *session=[NSURLSession sessionWithConfiguration:config delegate:nil delegateQueue:NSOperationQueue.mainQueue];
         NSDictionary *body=@{@"model":@"gpt-6.3-astra",@"store":@YES,@"background":@YES,
             @"tools":@[@{@"type":@"shell",@"environment":@{@"type":@"local"}}],@"input":@"fixture"};
-        for (NSString *test in @[@"normal",@"duplicate",@"remote",@"mixed",@"revoked"]) {
+        for (NSString *test in @[@"normal",@"duplicate",@"remote",@"mixed",@"budget",@"sixtyfive",@"revoked"]) {
             scenario=test;requests=0;
             ACOutput *output=[ACOutput new];output.chat=42;
             if ([test isEqual:@"mixed"]) output.request=body;
@@ -127,12 +144,27 @@ int main(void) {
             __block NSDictionary *reply;
             [turn start:body progress:^(NSString *text,NSDictionary *partial,NSHTTPURLResponse *headers){}
                 done:^(int32_t code,NSData *result){status=code;reply=ACDecode(result);}];
-            for (int i=0;i<230 && !status;i++) pump(.02);
+            int checks=0;
+            for (int i=0;i<650 && !status;i++) {
+                pump(.02);
+                if (turn.checkpoint) {
+                    NSString *ticket=turn.checkpoint[@"ticket"];checks++;
+                    [turn decide:@"continue" ticket:@"stale"];assert(turn.checkpoint);
+                    [turn decide:[test isEqual:@"budget"]?@"finish":@"continue" ticket:ticket];
+                    [turn decide:@"continue" ticket:ticket];
+                }
+            }
             if ([test isEqual:@"normal"]) {
                 assert(requests==3 && status==200 && [reply[@"usage"][@"total_tokens"] isEqual:@22]);
                 assert([reply[@"usage"][@"input_tokens_details"][@"cached_tokens"] isEqual:@6]);
                 assert([reply[@"ac_details"] containsString:@"本机 Shell"] && [reply[@"ac_details"] containsString:@"联网搜索"]);
                 assert(![reply[@"ac_details"] containsString:@"sensitive_fixture"] && ![reply[@"ac_details"] containsString:@"托管 Shell"]);
+            } else if ([test isEqual:@"budget"]) {
+                assert(status==200 && checks==1 && requests==1 && [reply[@"ac_summary"] containsString:@"收尾"]);
+            } else if ([test isEqual:@"sixtyfive"]) {
+                assert(status==200 && checks==4 && requests==2 && [reply[@"output"][0][@"content"][0][@"text"] isEqual:@"all done"]);
+                assert([NSData dataWithContentsOfURL:[scratch URLByAppendingPathComponent:@"counts"]].length==65);
+                puts("PASS  65 real commands, four checkpoints, no replay or double-spend, local close without another POST");
             } else if ([test isEqual:@"mixed"]) {
                 assert(requests==1 && status==200 && [output.permission.pendingResults[0][@"output"][0][@"stdout"] isEqual:@"paired"]);
             } else {

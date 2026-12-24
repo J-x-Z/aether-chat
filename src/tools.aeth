@@ -1,6 +1,7 @@
 // Per-request capabilities. Files and server credentials are bound by the
 // native host only after a user has selected a resource on this Mac.
 use wire::{Writer, raw};
+use agent::{desktop, question};
 
 pub const WEB: u64 = 1;
 pub const PYTHON: u64 = 2;
@@ -16,7 +17,7 @@ pub fn allowed(mask: u64) -> bool {
     mask < 64 && (runtime == 0 || runtime == PYTHON || runtime == SHELL || runtime == MAC)
 }
 pub fn add_tools(w: *Writer, mask: u64, clock: bool) {
-    if (mask & (15 | MAC)) == 0 && !clock { return; }
+    if (mask & (15 | MAC)) == 0 && !clock && !desktop() { return; }
     raw(w, ",\"tools\":[");
     let mut comma: bool = clock;
     if clock { raw(w, "{\"type\":\"clock\"}"); }
@@ -41,6 +42,11 @@ pub fn add_tools(w: *Writer, mask: u64, clock: bool) {
     if (mask & IMAGE) != 0 {
         if comma { raw(w, ","); }
         raw(w, "{\"type\":\"image_generation\",\"model\":\"gpt-image-2.6-sunburst\",\"output_format\":\"png\"}");
+        comma = true;
+    }
+    if desktop() {
+        if comma { raw(w, ","); }
+        question(w);
     }
     raw(w, "]");
 }

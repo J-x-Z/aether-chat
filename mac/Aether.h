@@ -20,6 +20,9 @@ int32_t ac_sky(double seconds, float *output, uint64_t capacity);
 int32_t ac_chunk(ACApp, const void *, uint64_t);
 void ac_end(ACApp, int32_t http, const void *, uint64_t);
 
+uint64_t ac_price(uint64_t input,uint64_t cached,uint64_t output);
+int32_t ac_pause(uint64_t cost,uint64_t rounds,uint64_t commands,uint64_t cents);
+int32_t mac_platform(void);
 int32_t mac_run(ACApp);
 uint64_t mac_millis(void);
 int32_t mac_key_mode(void);

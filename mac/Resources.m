@@ -98,7 +98,7 @@ NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames) {
 
 @implementation ACResources
 - (instancetype)init {
-    if ((self=[super init])) { _files=[NSMutableArray new]; _deferred=YES; }
+    if ((self=[super init])) { _files=[NSMutableArray new]; _deferred=YES; _budgetCents=50; }
     return self;
 }
 - (BOOL)hasResources {return self.files.count||self.vectorID.length||self.endpoint.length;}
@@ -106,7 +106,7 @@ NSString *ACRejectionCode(NSString *parameter, NSArray *toolNames) {
     NSMutableArray *items=[NSMutableArray new];
     for (ACFile *f in self.files) [items addObject:@{@"name":f.url.lastPathComponent,@"kind":f.kind,@"token":f.token,
         @"size":@(f.length),@"uploaded":@(f.fileID.length>0)}];
-    return @{@"files":items,@"server":[NSURL URLWithString:self.endpoint?:@""].host?:@"",
+    return @{@"budgetCents":@(self.budgetCents),@"files":items,@"server":[NSURL URLWithString:self.endpoint?:@""].host?:@"",
         @"local":@(self.local.active),@"directory":self.local.active?
             ([self.local.directory.path isEqual:NSHomeDirectory()]?@"~":self.local.directory.lastPathComponent):@"",
         @"store":@(self.vectorID.length>0),@"deferred":@(self.deferred)};
