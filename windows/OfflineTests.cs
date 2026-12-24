@@ -25,6 +25,7 @@ namespace Aether {
                 if (m.Method==HttpMethod.Get) Gets.Add(m.RequestUri.AbsolutePath);
                 else if (m.RequestUri.AbsolutePath=="/v1/responses") Posts.Add(Parse(await m.Content.ReadAsStringAsync()));
                 var next=Queue.Dequeue();
+                if (next is HttpResponseMessage reply) return reply;
                 if (next is HttpStatusCode err) return new HttpResponseMessage(err) { Content=new StringContent("{}") };
                 if (next is Exception e) throw e;
                 var res=new HttpResponseMessage(HttpStatusCode.OK) { Content=next is string s?
@@ -77,6 +78,53 @@ namespace Aether {
         void RespondTest() {
             var g=gates[selected];
             Workspace(JObject.FromObject(new {op="answer",ticket=g.Ticket,answers=new[]{"蓝色"}}));
+        }
+        static HttpRequestException Failure(WebExceptionStatus status) =>
+            new HttpRequestException("fixture",new WebException("fixture",null,status,null));
+        static HttpResponseMessage Refused(string code) => new HttpResponseMessage(HttpStatusCode.Forbidden) {
+            Content=new StringContent(Json(new {error=new { code,message="never-echo-details" }}),Encoding.UTF8,"application/json")
+        };
+        async Task NetworkTests() {
+            Expect(AppDomain.CurrentDomain.SetupInformation.TargetFrameworkName==".NETFramework,Version=v4.8" &&
+                ServicePointManager.SecurityProtocol==SecurityProtocolType.SystemDefault,"Framework 4.8 target and OS TLS defaults");
+            Expect(Str(snapshot["version"])=="1.5.1","Windows patch version displayed");
+            int posts=FakeApi.Posts.Count,gets=FakeApi.Gets.Count;
+            foreach (var pair in new (object reply,string expected)[] {
+                (new { id="gpt-6.3-astra" },"HTTP 200"),(HttpStatusCode.Unauthorized,"401"),
+                (Refused("unsupported_country_region_territory"),"国家或地区"),(Refused("forbidden"),"读取权限"),
+                (HttpStatusCode.NotFound,"404"),((HttpStatusCode)429,"429"),
+                (Failure(WebExceptionStatus.SecureChannelFailure),"TLS"),
+                (Failure(WebExceptionStatus.NameResolutionFailure),"DNS"),
+                (Failure(WebExceptionStatus.TrustFailure),"证书")
+            }) {
+                FakeApi.Queue.Enqueue(pair.reply);
+                var result=await Probe("",CancellationToken.None);
+                Expect(result.Contains(pair.expected) && !result.Contains("never-echo-details"),"read-only probe classification "+(FakeApi.Gets.Count-gets));
+            }
+            FakeApi.Queue.Enqueue(new {id="gpt-6.3-astra"});
+            var changed=await Probe("temporary-fixture",CancellationToken.None);
+            Expect(changed.Contains("HTTP 200") && keys.Filter("offline-placeholder")!="offline-placeholder" &&
+                keys.Mode==1 && FakeApi.Posts.Count==posts && FakeApi.Gets.Count==gets+10 &&
+                FakeApi.Gets.Skip(gets).All(x=>x=="/v1/models/gpt-6.3-astra"),"model lookup only, no key replacement or generation");
+            Receive(new JObject {["action"]="new"});
+            foreach (var pair in new (object reply,int status)[] {
+                (Failure(WebExceptionStatus.SecureChannelFailure),38),
+                (Failure(WebExceptionStatus.NameResolutionFailure),39),
+                (Failure(WebExceptionStatus.ProxyNameResolutionFailure),40),
+                (Failure(WebExceptionStatus.ConnectFailure),41),
+                (Refused("unsupported_country_region_territory"),42),
+                (Failure(WebExceptionStatus.TrustFailure),43),
+                (HttpStatusCode.Unauthorized,7),(Refused("forbidden"),19),
+                (Failure(WebExceptionStatus.ConnectionClosed),20)
+            }) {
+                FakeApi.Queue.Enqueue(pair.reply);
+                SendTest("network probe");
+                await Until(()=>!Working,"test submission");
+                var saved=File.ReadAllText(ThreadPath(selected));
+                Expect((int)Turns.Last["status"]==pair.status && !saved.Contains("never-echo-details") &&
+                    !saved.Contains("offline-placeholder") && FakeApi.Posts.Count==++posts,"Persistent transport status "+pair.status);
+            }
+            Expect(FakeApi.Queue.Count==0,"no hidden network calls");
         }
         async Task Exercise() {
             keys.Set("offline-placeholder",false);
@@ -161,6 +209,7 @@ namespace Aether {
             Expect((int?)exit["outcome"]["exit_code"]==7 && Str(timeout["outcome"]["type"])=="timeout","PowerShell exit code and timeout");
             Workspace(new JObject {["op"]="localOff"});
             Expect(!Room(selected).Local && FakeApi.Queue.Count==0,"permission revoked, no unconsumed fixtures");
+            await NetworkTests();
         }
         async Task TestView() {
             keys.Set("offline-placeholder",false);
@@ -172,7 +221,7 @@ namespace Aether {
             var view=web.CoreWebView2;
             async Task<bool> Inspect(string text) => (await view.ExecuteScriptAsync(text))=="true";
             await Task.Delay(400);
-            Expect(await Inspect("!!window.chrome.webview && !document.querySelector('#usage,#credits') && document.querySelector('#updates kbd').textContent==='1.5.0' && matchMedia('(prefers-color-scheme:dark)').matches"),
+            Expect(await Inspect("!!window.chrome.webview && !document.querySelector('#usage,#credits') && document.querySelector('#updates kbd').textContent==='1.5.1' && matchMedia('(prefers-color-scheme:dark)').matches"),
                 "real WebView2 dark UI and update link");
             FakeApi.Queue.Enqueue(Reply("web_ask",Prompt()));
             await view.ExecuteScriptAsync("input.value='离线测试';resizeInput();$('send').click()");

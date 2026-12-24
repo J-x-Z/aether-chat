@@ -7,7 +7,8 @@ use usage::{Counters, read_usage};
 use json::{JsonInput, JsonValue, json_get, json_kind, json_free, json_decode_bytes, JSON_ARRAY, JSON_OBJECT, JSON_MAX_BYTES};
 use wire::{lit, eq, field, number, view, append, assign};
 use chat::{Turn, COMPLETE, PENDING, STOPPED, BROKEN, NO_TEXT, TRUNCATED, BAD_DATA, NO_KEY, NO_MODEL, QUOTA, RATE, CONTEXT, REJECTED, UNAVAILABLE, BLOCKED, TOO_LARGE, MEMORY, PERMISSION, TOOL_ERROR, UPLOAD_ERROR, INDEX_ERROR, DISCONNECTED,
-    DEADLINE_ERROR, EFFORT_ERROR, WEB_ERROR, IMAGE_ERROR, PYTHON_ERROR, SHELL_ERROR, SEARCH_ERROR, VIDEO_ERROR, SERVER_ERROR, DISCOVERY_ERROR, PREVIOUS_ERROR, LOCAL_ERROR};
+    DEADLINE_ERROR, EFFORT_ERROR, WEB_ERROR, IMAGE_ERROR, PYTHON_ERROR, SHELL_ERROR, SEARCH_ERROR, VIDEO_ERROR, SERVER_ERROR, DISCOVERY_ERROR, PREVIOUS_ERROR, LOCAL_ERROR,
+    TLS_ERROR, DNS_ERROR, PROXY_ERROR, CONNECT_ERROR, REGION_ERROR, CERT_ERROR};
 
 extern "C" {
     fn mac_compact(data: *u8, n: u64, result: *u64) -> *u8;
@@ -33,6 +34,14 @@ fn failure(http: i32, error: *JsonValue) -> i32 {
     let code: Bytes = field(error, "code");
     let kind: Bytes = field(error, "type");
     let param: Bytes = field(error, "param");
+    // Distinguish definite connection failures from ambiguous delivery.
+    // A missing response after a POST still keeps the duplicate-charge warning.
+    if eq(code,"client_tls_failed") { return TLS_ERROR; }
+    if eq(code,"client_cert_failed") { return CERT_ERROR; }
+    if eq(code,"client_dns_failed") { return DNS_ERROR; }
+    if eq(code,"client_proxy_failed") || http == 407 { return PROXY_ERROR; }
+    if eq(code,"client_connect_failed") { return CONNECT_ERROR; }
+    if eq(code,"unsupported_country_region_territory") || eq(kind,"unsupported_country_region_territory") { return REGION_ERROR; }
     if eq(param, "reasoning.experimental.persistent") || eq(param, "reasoning.experimental.persistent.deadline") { return DEADLINE_ERROR; }
     if eq(param, "reasoning.effort") { return EFFORT_ERROR; }
     if eq(param, "previous_response_id") || eq(code, "previous_response_not_found") { return PREVIOUS_ERROR; }

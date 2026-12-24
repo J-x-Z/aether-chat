@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WIN = ROOT / 'windows'
 BUILD = ROOT / 'build' / 'windows'
 DIST = ROOT / 'dist'
-VERSION = '1.5.0'
+VERSION = '1.5.1'
 STEM = 'Aether-Chat-' + VERSION + '-Windows-x64'
 PACKAGES = {
     'microsoft.netframework.referenceassemblies.net48': ('1.0.3', '8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2'),

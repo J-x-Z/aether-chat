@@ -12,14 +12,14 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
 [assembly: AssemblyTitle("Aether Chat Setup")]
 [assembly: AssemblyCompany("Fallenstar.Studio")]
 
 namespace Aether {
     static class Setup {
         const string Title="Aether Chat";
-        const string Version="1.5.0";
+        const string Version="1.5.1";
         const string UninstallKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Fallenstar.AetherChat";
         static readonly string ProgramDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs",Title);
         static readonly string Shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),Title+".lnk");

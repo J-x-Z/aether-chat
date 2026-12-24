@@ -2,14 +2,14 @@
 
 用 [AetherLang](https://github.com/J-x-Z/AetherLang) 构建的桌面客户端，适合用 GPT-6.3 Astra 复核代码、推导和实验结果。默认使用 Persistent，界面为简体中文。请自备有模型权限的 OpenAI API 密钥。
 
-## 下载 1.5.0
+## 下载
 
 | 系统 | 程序 | 要求 |
 | --- | --- | --- |
-| macOS | [下载 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.0/Aether-Chat-1.5.0-macOS-arm64.dmg) | Apple 芯片，macOS 14 或更高版本 |
-| Windows x64 | [下载安装程序](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.0/Aether-Chat-1.5.0-Windows-x64-Setup.exe) · [免安装 ZIP](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.0/Aether-Chat-1.5.0-Windows-x64.zip) | Windows 10/11，.NET Framework 4.8 和 [Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) |
+| macOS 1.5.0 | [下载 DMG](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.0/Aether-Chat-1.5.0-macOS-arm64.dmg) | Apple 芯片，macOS 14 或更高版本 |
+| Windows x64 1.5.1 | [下载安装程序](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.1/Aether-Chat-1.5.1-Windows-x64-Setup.exe) · [免安装 ZIP](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.1/Aether-Chat-1.5.1-Windows-x64.zip) | Windows 10/11，.NET Framework 4.8 和 [Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) |
 
-[最新版本与发行说明](https://github.com/J-x-Z/aether-chat/releases/latest) · [SHA-256 校验值](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.0/SHA256SUMS) · [Fallenstar.Studio](https://fallenstar.studio/)
+[最新版本与发行说明](https://github.com/J-x-Z/aether-chat/releases/latest) · [SHA-256 校验值](https://github.com/J-x-Z/aether-chat/releases/download/v1.5.1/SHA256SUMS) · [Fallenstar.Studio](https://fallenstar.studio/)
 
 ![Aether Chat 默认深色主题下的新对话窗口](docs/night.png)
 
@@ -18,6 +18,7 @@
 - **Mac** 打开 DMG，将应用拖入「应用程序」。此版本使用本地临时签名，尚未经过 Apple 公证。若系统无法验证开发者，请先确认来源并核对 SHA-256，再阅读 [Apple 的说明](https://support.apple.com/zh-cn/102445)。旧版聊天记录保留，1.5 使用独立的钥匙串条目，请重新输入密钥。
 - **Windows** 使用普通账号运行安装程序，在开始菜单打开 Aether Chat。也可以完整解压 ZIP 后启动 `AetherChat.exe`。程序未进行 Authenticode 签名，系统可能提示发布者未知。卸载会保留对话与已保存的凭据。
 - **设置密钥** 点击右上角「设置 API 密钥」。可以只在本次运行使用，也可保存到本机钥匙串或 Windows 凭据管理器。请勿将密钥粘贴到聊天框。
+- **Windows 连接测试** 如果 1.5.0 一发送就显示「未能确认后台任务是否已提交」，请先升级到 1.5.1。进入「API 密钥 → 测试连接」，留空即可使用已保存的密钥。测试只[查询 Astra 模型信息](https://developers.openai.com/api/reference/resources/models/methods/retrieve)，不会发送对话、生成回复或修改凭据。HTTP 200 表示模型信息可读，生成权限和可用额度需另行确认。受限密钥可能没有模型读取权限。
 - **更新** 在侧栏点击「检查更新」打开 GitHub 最新正式版，退出应用，再安装对应平台的新版本。无需安装编译器或 Codex。
 
 ## 进度、提问和费用

@@ -54,6 +54,12 @@ pub const SERVER_ERROR: i32 = 34;
 pub const DISCOVERY_ERROR: i32 = 35;
 pub const PREVIOUS_ERROR: i32 = 36;
 pub const LOCAL_ERROR: i32 = 37;
+pub const TLS_ERROR: i32 = 38;
+pub const DNS_ERROR: i32 = 39;
+pub const PROXY_ERROR: i32 = 40;
+pub const CONNECT_ERROR: i32 = 41;
+pub const REGION_ERROR: i32 = 42;
+pub const CERT_ERROR: i32 = 43;
 pub fn explanation(code: i32) -> *u8 {
     if code == PENDING || code == COMPLETE { return ""; }
     if code == STOPPED { return "已停止生成"; }
@@ -92,6 +98,12 @@ pub fn explanation(code: i32) -> *u8 {
     if code == DISCOVERY_ERROR { return "工具搜索配置被拒绝。可在「工具」中关闭工具搜索并保留 MCP 连接。"; }
     if code == PREVIOUS_ERROR { return "无法继续上次的 MCP 调用。请重新连接服务器后发起请求。"; }
     if code == LOCAL_ERROR { return "本机任务中断，已完成的操作仍然有效。请先检查执行记录和文件，再决定是否继续。"; }
+    if code == TLS_ERROR { return "无法与 OpenAI 建立 TLS 安全连接，请检查系统更新和网络设置。"; }
+    if code == DNS_ERROR { return "无法解析 api.openai.com，请检查网络和 DNS 设置。"; }
+    if code == PROXY_ERROR { return "系统代理不可用或需要认证，请检查代理设置。"; }
+    if code == CONNECT_ERROR { return "无法连接到 api.openai.com，请检查网络及防火墙设置。"; }
+    if code == REGION_ERROR { return "OpenAI 不支持当前网络所在的国家或地区（HTTP 403）。请核对 API 支持范围。"; }
+    if code == CERT_ERROR { return "无法验证 OpenAI 的 HTTPS 证书，请检查系统时间和受信任的证书。"; }
     "请求未完成，请重试。"
 }
 
@@ -198,7 +210,7 @@ pub fn restore_chat(c: *Chat, doc: *JsonValue) -> bool {
         if code > DISCONNECTED as u64 { return false; }
         t.status = code as i32;
         let rejection: u64 = number(p, "rejection");
-        if t.status == REJECTED && rejection >= DEADLINE_ERROR as u64 && rejection <= LOCAL_ERROR as u64 {
+        if t.status == REJECTED && rejection >= DEADLINE_ERROR as u64 && rejection <= CERT_ERROR as u64 {
             t.status = rejection as i32;
         }
         t.tools = number(p,"toolMask");

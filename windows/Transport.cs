@@ -49,9 +49,27 @@ namespace Aether {
         static int Delay(int n) => n < 8 ? 1500 : n < 40 ? 4000 : 12000;
         bool Current(Job j) => !closing && !j.Stop.IsCancellationRequested &&
             (active == j || (watches.TryGetValue(j.Id, out var old) && old == j));
+        // Preserve only known failures that precede the HTTP exchange. A send
+        // failure or disconnect is ambiguous and must not encourage a paid retry.
+        static string HandshakeFailure(Exception e) {
+            for (var cause=e;cause!=null;cause=cause.InnerException) {
+                if (cause is WebException webError) {
+                    switch (webError.Status) {
+                        case WebExceptionStatus.NameResolutionFailure: return "client_dns_failed";
+                        case WebExceptionStatus.ProxyNameResolutionFailure: return "client_proxy_failed";
+                        case WebExceptionStatus.ConnectFailure: return "client_connect_failed";
+                        case WebExceptionStatus.TrustFailure: return "client_cert_failed";
+                        case WebExceptionStatus.SecureChannelFailure: return "client_tls_failed";
+                    }
+                }
+                if (cause is System.Security.Authentication.AuthenticationException) return "client_tls_failed";
+            }
+            return null;
+        }
         static JObject CleanError(string json, JObject body) {
             try {
-                var error = Parse(json)["error"] as JObject;
+                var doc=Parse(json);
+                var error = doc["error"] as JObject ?? doc;
                 string code = Str(error?["code"]), type = Str(error?["type"]), param = Str(error?["param"]);
                 var index = Regex.Match(param, @"^tools\[(\d{1,3})\]");
                 if (index.Success && body != null) {
@@ -117,7 +135,13 @@ namespace Aether {
                 } catch (Problem) { throw; }
                 catch (Exception) when (j.Stop.IsCancellationRequested || closing) { throw new OperationCanceledException(); }
                 catch (Exception) when (span.IsCancellationRequested) { throw new Problem(-2); }
-                catch (HttpRequestException) { throw new Problem(-1); }
+                catch (Exception e) when (e is HttpRequestException || e is WebException ||
+                                           e is System.Security.Authentication.AuthenticationException) {
+                    var reason=HandshakeFailure(e);
+                    // Retrieval of an existing response keeps its original GET retry path.
+                    if (submit && reason!=null) throw new Problem(reason);
+                    throw new Problem(-1);
+                }
                 catch (IOException) { throw new Problem(-1); }
                 catch (Newtonsoft.Json.JsonException) { throw new Problem(-4); }
             }

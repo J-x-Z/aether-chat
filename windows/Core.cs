@@ -9,7 +9,10 @@ using System.Windows.Forms;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+// csc alone does not emit TargetFrameworkAttribute. Without this, Framework
+// treats us as a legacy client and can limit HTTPS to SSL 3.0 / TLS 1.0.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: System.Reflection.AssemblyVersion("1.5.1.0")]
 [assembly: System.Reflection.AssemblyTitle("Aether Chat")]
 [assembly: System.Reflection.AssemblyCompany("Fallenstar.Studio")]
 
@@ -168,6 +171,7 @@ namespace Aether {
             busy = (ulong?)state["busy"] ?? 0;
             snapshot = state;
             state["resources"] = Room(next).View();
+            state["version"] = typeof(Client).Assembly.GetName().Version.ToString(3);
             if (gates.TryGetValue(next, out var g)) state["gate"] = g.Ticket;
             if (active != null && active.Id == next) {
                 state["checkpoint"] = active.Point;

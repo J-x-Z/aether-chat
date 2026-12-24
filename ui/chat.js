@@ -308,6 +308,8 @@ function turnView(turn,last,index) {
         note.append(el("span","",legacy?"旧版本已执行 64 条本机命令后中断。请检查记录，已完成的修改仍然有效。":turn.note));
         if (last) {
             if(turn.status===7||turn.status===19) note.append(button("更新密钥","key",()=>post("key")));
+            if(windowsHost && (turn.status===20 || turn.status===8 || turn.status===14 || turn.status===15 || turn.status>=38))
+                note.append(button("检查连接","key",()=>post("key")));
             if(local && turn.details) note.append(el("span","","重试可能再次执行命令，请先核对本机更改。"));
             note.append(button("重试","retry",()=>post("retry",{id:selected(),toolMask:toolMask()})));
         }
@@ -378,6 +380,7 @@ function render(state) {
     $("title").textContent=state.chat?.title||"新对话";
     $("title").title=state.chat?.title||"";
     $("effortLabel").textContent=label(state.effort);
+    if(windowsHost && state.version) $("updates").querySelector("kbd").textContent=state.version;
     $("keyLabel").textContent=state.key?"API 密钥":"设置 API 密钥";
     $("key").classList.toggle("set",!!state.key);
     $("key").title=["设置 OpenAI API 密钥","仅本次使用，点击管理",windowsHost?"已保存到 Windows 凭据管理器，点击管理":"已保存到本机钥匙串，点击管理"][state.key];
